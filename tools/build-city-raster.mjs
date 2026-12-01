@@ -7,8 +7,9 @@
 //  - waterfront (layers/waterfront_trim.png): the package's alpha around the trees and bushes holds rectangular
 //    pink / green haze and noise under the pavement. The pavement band (the first row at least 95% opaque down to
 //    the last row whose mean alpha is > 100) is made opaque over the game's street color; every row under it is
-//    cleared; above it a pixel keeps its alpha only near the solid art (alpha >= 240): full up to 2 px away, then
-//    fading to nothing at WF_FALLOFF px -- the far ends of a haze rectangle go, the glow hugging a tree or lamp stays.
+//    cleared; above it (cleanArt): the dark, translucent haze that surrounds every crown and bush is cut -- alpha below
+//    HAZE_LOW goes, alpha up to HAZE_HIGH is stretched to opaque, a translucent pixel takes the color of the solid art
+//    next to it (no dark fringe), pixels with no solid art within FRINGE px go, and the specks (< SPECK px) go.
 //    The lamp heads (warm, bright blobs just above the pavement) are located for the stage-2 glow.
 //  - Core tower (layers/core_tower.png): the same fade on its dark halo (TOWER_FALLOFF), cropped to what is left.
 //  - building modules (modules/<type>/{roof,floor,base}.png): each scaled to MODULE_W px wide (the widest a slot is
@@ -30,7 +31,7 @@ if (!arg('pack', '')) { console.error('usage: node tools/build-city-raster.mjs -
 const TYPES = ['01_cyan_flat', '02_cyan_dome', '03_violet_step', '04_violet_slope', '05_pink_round', '06_pink_spire', '07_green_terrace', '08_green_dome', '09_gold_slope', '10_gold_dome'];
 const MODULE_W = 160;
 const BG_HORIZON = 870, BG_KEEP = 40;
-const WF_FALLOFF = 14, TOWER_FALLOFF = 16;
+const HAZE_LOW = 180, HAZE_HIGH = 245, FRINGE = 3, SPECK = 60, CLOUD_DARK = 145, CLOUD_DEPTH = 40, CLOUD_THIN = 6, TOWER_FALLOFF = 16;
 const STREET = [7, 21, 36]; // #071524, the pavement's backing (between --nc-bg and the old street strip)
 const Q = { bg: 0.8, wf: 0.85, tower: 0.88, module: 0.88 };
 
@@ -68,6 +69,45 @@ await page.evaluate(() => {
     for (let i = 0; i < W * H; i++) { const px = dist[i] / 3; if (px <= 2) continue; const f = Math.max(0, 1 - (px - 2) / R); d[i * 4 + 3] = Math.round(d[i * 4 + 3] * f * f); }
     g.putImageData(id, 0, 0);
   };
+  // The waterfront's art without the package's haze (rows < toRow): see the header.
+  window.cleanArt = (c, lo, hi, fringe, speck, dark, depth, thin, toRow) => {
+    const TRUNK = 75;
+    const W = c.width, H = toRow, g = c.getContext('2d'), id = g.getImageData(0, 0, W, c.height), d = id.data;
+    const solid = new Uint8Array(W * H), a2 = new Uint8Array(W * H);
+    for (let i = 0; i < W * H; i++) { const a = d[i * 4 + 3]; solid[i] = a >= 240 ? 1 : 0; const t = Math.min(1, Math.max(0, (a - lo) / (hi - lo))); a2[i] = Math.round(255 * t * t * (3 - 2 * t)); }
+    // The dark mass: the package paints an opaque dusky cloud (v = the brightest channel < dark) around every crown and lamp.
+    // Dark pixels reachable from the transparent side within `depth` px are the cloud, except what is thin (an
+    // opening of radius `thin` drops it: the trunks stay).
+    const V = (i) => Math.max(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]);
+    const cloud = new Uint8Array(W * H), depthAt = new Int16Array(W * H).fill(-1), q = [];
+    const isDark = (i) => a2[i] > 0 && V(i) < dark;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x; if (a2[i]) continue;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue; const j = yy * W + xx; if (depthAt[j] < 0 && isDark(j)) { depthAt[j] = 1; q.push(j); } } }
+    for (let h = 0; h < q.length; h++) { const k = q[h]; cloud[k] = 1; if (depthAt[k] >= depth) continue; const kx = k % W, ky = (k - kx) / W;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const xx = kx + dx, yy = ky + dy; if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue; const j = yy * W + xx; if (depthAt[j] < 0 && isDark(j)) { depthAt[j] = depthAt[k] + 1; q.push(j); } } }
+    const box = (m, r, grow) => { // separable box min (erode) / max (dilate) of a mask
+      const t = new Uint8Array(W * H), o = new Uint8Array(W * H), hit = grow ? 1 : 0;
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let v = grow ? 0 : 1; for (let k = -r; k <= r; k++) { const xx = x + k; const b = xx < 0 || xx >= W ? (grow ? 0 : 1) : m[y * W + xx]; if (b === hit) { v = hit; break; } } t[y * W + x] = v; }
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let v = grow ? 0 : 1; for (let k = -r; k <= r; k++) { const yy = y + k; const b = yy < 0 || yy >= H ? (grow ? 0 : 1) : t[yy * W + x]; if (b === hit) { v = hit; break; } } o[y * W + x] = v; }
+      return o; };
+    const opened = box(box(cloud, thin, false), thin, true);
+    // (only the last TRUNK rows over the pavement may keep thin dark parts -- the trunks; a thin tip higher up is cloud)
+    for (let i = 0; i < W * H; i++) if (cloud[i] && (opened[i] || i < (H - TRUNK) * W)) { a2[i] = 0; solid[i] = 0; }
+    // a translucent pixel is the nearest solid art's color (fringe px reach), none near: gone
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x; if (solid[i]) { a2[i] = d[i * 4 + 3]; continue; } if (!a2[i]) continue;
+      let r = 0, gg = 0, b = 0, n = 0;
+      for (let yy = Math.max(0, y - fringe); yy <= Math.min(H - 1, y + fringe); yy++) for (let xx = Math.max(0, x - fringe); xx <= Math.min(W - 1, x + fringe); xx++) { const j = yy * W + xx; if (solid[j]) { r += d[j * 4]; gg += d[j * 4 + 1]; b += d[j * 4 + 2]; n++; } }
+      if (!n) { a2[i] = 0; continue; }
+      d[i * 4] = Math.round(r / n); d[i * 4 + 1] = Math.round(gg / n); d[i * 4 + 2] = Math.round(b / n); }
+    // specks: connected pieces (8-neighbours) of the art smaller than `speck` px
+    const seen = new Uint8Array(W * H), stack = [];
+    for (let s0 = 0; s0 < W * H; s0++) { if (!a2[s0] || seen[s0]) continue; const comp = [s0]; seen[s0] = 1; stack.push(s0);
+      while (stack.length) { const k = stack.pop(), kx = k % W, ky = (k - kx) / W;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const x = kx + dx, y = ky + dy; if (x < 0 || y < 0 || x >= W || y >= H) continue; const j = y * W + x; if (a2[j] && !seen[j]) { seen[j] = 1; stack.push(j); comp.push(j); } } }
+      if (comp.length < speck) for (const k of comp) a2[k] = 0; }
+    for (let i = 0; i < W * H; i++) d[i * 4 + 3] = a2[i];
+    g.putImageData(id, 0, 0);
+  };
   window.alphaBox = (c, min = 6) => { const W = c.width, H = c.height, d = c.getContext('2d').getImageData(0, 0, W, H).data; let x0 = W, y0 = H, x1 = -1, y1 = -1;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (d[(y * W + x) * 4 + 3] > min) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
     return [x0, y0, x1 - x0 + 1, y1 - y0 + 1]; };
@@ -95,7 +135,7 @@ fs.mkdirSync(OUT, { recursive: true });
 
 // ---- waterfront
 {
-  const r = await page.evaluate(async ({ b64, R, street, q }) => {
+  const r = await page.evaluate(async ({ b64, lo, hi, fringe, speck, dark, depth, thin, street, q }) => {
     const c = await load(b64), W = c.width, H = c.height, g = c.getContext('2d');
     let id = g.getImageData(0, 0, W, H), d = id.data;
     const rowOpaque = (y) => { let n = 0; for (let x = 0; x < W; x++) if (d[(y * W + x) * 4 + 3] > 200) n++; return n / W; };
@@ -107,7 +147,7 @@ fs.mkdirSync(OUT, { recursive: true });
       if (y > bot) { d[i + 3] = 0; continue; }
       d[i] = Math.round(d[i] * a + street[0] * (1 - a)); d[i + 1] = Math.round(d[i + 1] * a + street[1] * (1 - a)); d[i + 2] = Math.round(d[i + 2] * a + street[2] * (1 - a)); d[i + 3] = 255; }
     g.putImageData(id, 0, 0);
-    fadeHaze(c, R, top);
+    cleanArt(c, lo, hi, fringe, speck, dark, depth, thin, top);
     const box = alphaBox(c, 6); const y0 = box[1];
     const o = crop(c, [0, y0, W, bot + 1 - y0]);
     // the lamp heads: warm, bright pixels in the 40 rows over the pavement, grouped by x
@@ -122,7 +162,7 @@ fs.mkdirSync(OUT, { recursive: true });
     // a preview over the game's background color
     const pv = document.createElement('canvas'); pv.width = o.width; pv.height = o.height; const pg = pv.getContext('2d'); pg.fillStyle = '#0a1d33'; pg.fillRect(0, 0, pv.width, pv.height); pg.drawImage(o, 0, 0);
     return { b64: await encode(o, q), w: o.width, h: o.height, pavementTop: pTop, pavementBottom: bot - y0, lamps, preview: pngOf(pv), rawTop: top, rawBot: bot, cropY: y0 };
-  }, { b64: png('layers/waterfront_trim.png'), R: WF_FALLOFF, street: STREET, q: Q.wf });
+  }, { b64: png('layers/waterfront_trim.png'), lo: HAZE_LOW, hi: HAZE_HIGH, fringe: FRINGE, speck: SPECK, dark: CLOUD_DARK, depth: CLOUD_DEPTH, thin: CLOUD_THIN, street: STREET, q: Q.wf });
   data.waterfront = r.b64;
   meta.waterfront = { w: r.w, h: r.h, pavementTop: r.pavementTop, pavementBottom: r.pavementBottom, lamps: r.lamps };
   previews['waterfront-on-sky.png'] = r.preview;
