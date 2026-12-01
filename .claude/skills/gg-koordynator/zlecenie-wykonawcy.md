@@ -61,7 +61,8 @@ Zrzuty ekranu (telefon 375×667 i desktop, oraz <inne>) do `qa/out/<id>/zrzuty/`
 Typ etapu: <tylko dokumentacja → `node qa/instructions.mjs` + `python .claude/vertical-hole-prompts/check_prompts.py` | kod → jak wyżej>.
 Testy szybkie (każda runda): zestawy obszaru zmiany + bramki zapisu/wydania, jeśli zmiana
 ich dotyka. Bazę uruchamiasz raz (runda 1); kolejne rundy — tylko kandydat. **Bez
-`node qa/run-all.mjs`** — pełny przebieg robi się raz, przed pushem (SKILL.md etap 7).
+`node qa/run-all.mjs`** — pełny przebieg tylko wtedy, gdy naprawdę wymagany, raz, przed
+pushem (SKILL.md etap 7). Uruchamiaj tylko to, co trzeba.
 
 ## Commity
 Lokalne commity na tej gałęzi, logiczne, po sprawdzeniu listy plików (bez ślepego
