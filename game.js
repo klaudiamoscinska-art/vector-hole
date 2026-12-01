@@ -8811,14 +8811,15 @@ function cityRasterCanvas(c, w, h) {
 
 /** Where everything stands, in css px: the street line, the sky under the
  *  headline, the waterfront tiles and lamps, the tower, each slot's building. */
-function cityRasterGeom(w, h, progress, opts) {
+function cityRasterGeom(w, h, progress, opts, D = 1) {
   const M = CITY_RASTER_META, WF = M.waterfront, mini = !!opts.mini;
   const { slots } = cityLayout();
   const slotW = w / CITY_SLOT_COUNT;
   const sky0 = opts.skyTop || (mini ? 2 : 14);
   // The promenade keeps in step with the buildings, but never takes more than
   // about half of what is left under the headline (a very short panorama).
-  const sw = Math.min(slotW * CITY_RASTER_WF_PER_SLOT, Math.max(0.02, (h - sky0) * 0.55 / WF.h));
+  // Never above the bitmap's own resolution (1 device px = 1 source px): a wide frame gets a smaller promenade, not a blurred one.
+  const sw = Math.min(slotW * CITY_RASTER_WF_PER_SLOT, Math.max(0.02, (h - sky0) * 0.55 / WF.h), 1 / Math.max(1, D));
   // The promenade stands over the sector switch (opts.floor, as Drugi brzeg's
   // river does) -- at most 30% of what is under the headline; the quay fills below.
   const street = (WF.h - WF.pavementTop) * sw;
@@ -8839,7 +8840,8 @@ function cityRasterGeom(w, h, progress, opts) {
   // The buildings, back to front by height (as the Canvas city).
   const built = CITY_STARTER_COUNT + progress * (CITY_SLOT_COUNT - CITY_STARTER_COUNT);
   const fb = Math.floor(built), frac = built - fb;
-  const ghostN = opts.siteLabel ? 6 : 3;
+  // the next buildings outlined: the 3 after the one rising (2 on a thumbnail)
+  const ghostN = mini ? 2 : 3;
   const list = [];
   slots.slice().sort((a, b) => b.h - a.h).forEach(s => {
     const state = s.buildRank < fb ? 'built' : (s.buildRank === fb ? 'building' : 'ghost');
@@ -8864,7 +8866,7 @@ function cityRasterGeom(w, h, progress, opts) {
     }
     list.push(b);
   });
-  return { w, h, sw, ground, skyTop, pad, skyH: ground - skyTop, tiles, tileW, lamps, tower, list, fb, ghostN, mini };
+  return { w, h, sw, ground, skyTop, pad, skyH: ground - skyTop, tiles, tileW, lamps, tower, list, fb, ghostN, mini, thick: Math.max(1, Math.round(1.25 * D)) };
 }
 
 /** A building's segment edges in device px: [street, base top, floor tops..., roof top]. */
@@ -8885,43 +8887,67 @@ function cityRasterSegs(g, b, dev, count, dx = 0, dy = 0) {
   }
 }
 
-/** A hologram of a picture (the next buildings, the tower before LVL 6): the
- *  solid part of its silhouette (alpha > 90%, so no soft halo or glow) in `col` -- a
- *  bright edge, a faint fill fading downwards, scan lines -- drawn at `alpha`.
- *  `minLum` (the tower: its painted night haze is opaque) keeps only the
- *  pixels at least that bright -- the hologram of its neon lines.
- *  Made once per picture and size (`key`), kept in CITY_RASTER.ghosts. */
-function cityRasterGhost(g, key, paint, x, y, w, h, col, alpha, minLum = 0) {
+/** A mask grown by r px (a pixel is 1 when any pixel within r is; outside the picture counts 0):
+ *  two running-sum passes, so the cost does not grow with r. */
+function cityRasterGrow(m, w, h, r) {
+  if (r < 1) return m;
+  const out = new Uint8Array(w * h), sum = new Int32Array(Math.max(w, h) + 1), t = new Int32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) sum[x + 1] = sum[x] + m[y * w + x];
+    for (let x = 0; x < w; x++) t[y * w + x] = sum[Math.min(w, x + r + 1)] - sum[Math.max(0, x - r)];
+  }
+  for (let x = 0; x < w; x++) {
+    for (let y = 0; y < h; y++) sum[y + 1] = sum[y] + t[y * w + x];
+    for (let y = 0; y < h; y++) out[y * w + x] = sum[Math.min(h, y + r + 1)] - sum[Math.max(0, y - r)] > 0 ? 1 : 0;
+  }
+  return out;
+}
+
+/** The thin glowing outline of a picture's silhouette (the next buildings, the tower before LVL 6) -- no fill,
+ *  no scan lines. The silhouette is the solid part of the picture (alpha > 90%, and at least `minLum` bright: the
+ *  tower's painted night haze is opaque), closed over small gaps and filled; the line is `thick` device px
+ *  (1.25 css px) inside its edge, with a faint 1 px glow outside it. Made once per picture, size and
+ *  thickness (`key`), kept in CITY_RASTER.ghosts; drawn at `alpha` in `col`. */
+function cityRasterGhost(g, key, paint, x, y, w, h, col, alpha, minLum = 0, thick = 1, closeR = 1) {
   if (w < 1 || h < 1 || !(alpha > 0)) return;
   const ghosts = CITY_RASTER.ghosts || (CITY_RASTER.ghosts = new Map());
-  const k = key + '|' + w + 'x' + h;
+  const k = key + '|' + w + 'x' + h + '|' + thick;
   let gc = ghosts.get(k);
+  const pad = thick + 2; // room for the line and the glow outside the picture's own box
   if (!gc) {
-    gc = document.createElement('canvas'); gc.width = w; gc.height = h;
+    const W = w + 2 * pad, H = h + 2 * pad;
+    gc = document.createElement('canvas'); gc.width = W; gc.height = H;
     const tg = gc.getContext('2d', { willReadFrequently: true });
+    tg.translate(pad, pad);
     paint(tg);
-    const id = tg.getImageData(0, 0, w, h), d = id.data, [r, gr, b] = hexToRgb(col);
-    const solid = new Uint8Array(w * h), lum = new Uint8Array(w * h);
-    for (let i = 0; i < w * h; i++) { lum[i] = Math.max(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]); solid[i] = d[i * 4 + 3] > 230 && lum[i] >= minLum ? 1 : 0; }
-    for (let yy = 0, i = 0; yy < h; yy++) {
-      const fill = 0.34 - 0.22 * (yy / h) + (yy % 3 === 0 ? 0.12 : 0);
-      for (let xx = 0; xx < w; xx++, i++) {
-        let a = 0;
-        // with minLum: the painted neon lines only, brighter where they are
-        if (minLum && solid[i]) a = 0.25 + 0.75 * (lum[i] - minLum) / Math.max(1, 255 - minLum);
-        else if (solid[i]) {
-          const edge = xx === 0 || yy === 0 || xx === w - 1 || yy === h - 1 || !solid[i - 1] || !solid[i + 1] || !solid[i - w] || !solid[i + w];
-          a = edge ? 1 : fill;
-        }
-        d[i * 4] = r; d[i * 4 + 1] = gr; d[i * 4 + 2] = b; d[i * 4 + 3] = Math.round(a * 255);
-      }
+    tg.setTransform(1, 0, 0, 1, 0, 0);
+    const id = tg.getImageData(0, 0, W, H), d = id.data, [r, gr, b] = hexToRgb(col), n = W * H;
+    let m = new Uint8Array(n);
+    for (let i = 0; i < n; i++) m[i] = d[i * 4 + 3] > 230 && Math.max(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]) >= minLum ? 1 : 0;
+    // close small gaps (grow, then shrink: the shrink is a grow of the inverse), then fill what the outside cannot reach
+    const inv = (a) => { const o = new Uint8Array(n); for (let i = 0; i < n; i++) o[i] = a[i] ? 0 : 1; return o; };
+    m = inv(cityRasterGrow(inv(cityRasterGrow(m, W, H, closeR)), W, H, closeR));
+    const out = new Uint8Array(n), stack = [];
+    const seed = (i) => { if (!m[i] && !out[i]) { out[i] = 1; stack.push(i); } };
+    for (let x = 0; x < W; x++) { seed(x); seed((H - 1) * W + x); }
+    for (let yy = 0; yy < H; yy++) { seed(yy * W); seed(yy * W + W - 1); }
+    while (stack.length) {
+      const i = stack.pop(), xx = i % W;
+      if (xx > 0) seed(i - 1); if (xx < W - 1) seed(i + 1); if (i >= W) seed(i - W); if (i < n - W) seed(i + W);
+    }
+    for (let i = 0; i < n; i++) m[i] = out[i] ? 0 : 1;
+    // the line: inside the edge, `thick` px (the picture's own edge is not a line: outside the picture counts as inside)
+    const inner = inv(cityRasterGrow(inv(m), W, H, thick)), halo = cityRasterGrow(m, W, H, thick + 1);
+    for (let i = 0; i < n; i++) {
+      d[i * 4] = r; d[i * 4 + 1] = gr; d[i * 4 + 2] = b;
+      d[i * 4 + 3] = m[i] ? (inner[i] ? 0 : 255) : (halo[i] ? 70 : 0);
     }
     tg.putImageData(id, 0, 0);
     if (ghosts.size >= 24) ghosts.clear(); // sizes change with the frame: don't pile up
     ghosts.set(k, gc);
   }
   g.globalAlpha = alpha;
-  g.drawImage(gc, x, y);
+  g.drawImage(gc, x - pad, y - pad);
   g.globalAlpha = 1;
 }
 
@@ -8950,9 +8976,9 @@ function cityRasterBack(g, D, geo, progress) {
 const cityRasterRailY = (geo) => geo.ground - geo.skyH * 0.28;
 
 /** The layer in front of the sky effects: the waterfront (dimmed until the
- *  streets light up, stage 2) and the quay under it, the tower (a hologram
+ *  streets light up, stage 2) and the quay under it, the tower (a thin outline
  *  until LVL 6), the monorail's track behind the buildings (stage 4), the
- *  next buildings as holograms, the standing ones, the one rising, and --
+ *  next 3 buildings as thin outlines, the standing ones, the one rising, and --
  *  from stage 2 -- the lamps in front of it all. Device px. */
 function cityRasterFront(g, D, geo, l2, l6, l4) {
   const M = CITY_RASTER_META, WF = M.waterfront, img = CITY_RASTER.img, W = g.canvas.width, H = g.canvas.height;
@@ -8973,7 +8999,7 @@ function cityRasterFront(g, D, geo, l2, l6, l4) {
     g.fillStyle = 'rgba(80, 240, 250, 0.16)'; g.fillRect(0, qy, W, Math.max(1, Math.round(D)));
   }
   const T = geo.tower, tx = Math.round(T.x * D), ty = Math.round(T.y * D), tw = Math.round(T.w * D), th = Math.round(geo.ground * D) - ty;
-  if (l6 < 1) cityRasterGhost(g, 'tower', (tg) => tg.drawImage(img.tower, 0, 0, tw, th), tx, ty, tw, th, '#9875FF', 0.4 * (1 - l6), 130);
+  if (l6 < 1) cityRasterGhost(g, 'tower', (tg) => tg.drawImage(img.tower, 0, 0, tw, th), tx, ty, tw, th, '#50F0FA', 0.5 * (1 - l6), 105, geo.thick, Math.max(2, Math.round(tw * 0.06)));
   if (l6 > 0) { g.globalAlpha = l6; g.drawImage(img.tower, tx, ty, tw, th); g.globalAlpha = 1; }
   if (l4 > 0) {
     // the monorail's track: a dark beam on slim pylons, a dim light strip, behind the buildings
@@ -8987,7 +9013,7 @@ function cityRasterFront(g, D, geo, l2, l6, l4) {
   }
   geo.list.forEach(b => {
     const dev = b.dev = cityRasterEdges(b, D, geo.ground), top = dev.e[dev.e.length - 1], hh = dev.e[0] - top;
-    if (b.state !== 'built') cityRasterGhost(g, 'b' + b.s.buildRank + '.' + b.n, (tg) => cityRasterSegs(tg, b, dev, b.n + 2, -dev.xd, -top), dev.xd, top, dev.wd, hh, b.col, b.state === 'ghost' ? 0.3 : 0.45);
+    if (b.state !== 'built') cityRasterGhost(g, 'b' + b.s.buildRank + '.' + b.n, (tg) => cityRasterSegs(tg, b, dev, b.n + 2, -dev.xd, -top), dev.xd, top, dev.wd, hh, b.col, b.state === 'ghost' ? 0.42 : 0.55, 0, geo.thick, 2);
     if (b.state !== 'ghost') cityRasterSegs(g, b, dev, b.segs);
   });
   if (l2 > 0) {
@@ -9227,7 +9253,7 @@ function drawCityRasterScene(canvas, c, progress, t, opts, fade = 1) {
   const { ctx, w, h } = c;
   const D = canvas.width / w;
   const mini = !!opts.mini;
-  const geo = cityRasterGeom(w, h, progress, opts);
+  const geo = cityRasterGeom(w, h, progress, opts, D);
   const { ground, skyTop, skyH } = geo;
   const stage = cityStageLevel(progress);
   const reveal = opts.reveal && opts.reveal.level === stage ? opts.reveal : null;
@@ -9263,6 +9289,7 @@ function drawCityRasterScene(canvas, c, progress, t, opts, fade = 1) {
   // (a tag that has no sky over the crane sits on the promenade, clear of the sector switch under it)
   if (site && opts.siteLabel && !opts.noSiteTag && !reveal) drawCitySiteTag(canvas, ctx, w, Math.min(ground, h - (opts.floor || 0)) - 12, site, t, opts);
   canvas.__skyline = { top: skyline, skyTop, stage }; // (QA: the tallest building / crane vs the headline)
+  canvas.__outlines = { next: geo.list.filter(b => b.state === 'ghost').length, tower: stage >= 6 ? 'solid' : 'outline', sw: geo.sw * D }; // (QA: the outlined next buildings, the tower, the waterfront's device px per source px)
   if (reveal) cityRasterReveal(ctx, w, h, ground, skyTop, reveal);
   canvas.__reveal = reveal ? reveal.level : 0;
   if (mini) return;
@@ -9291,8 +9318,11 @@ function drawCityScene(canvas, progress, t, opts = {}) {
       canvas.__cityRaster = true;
       return;
     } catch (e) {
-      // never a broken Miasto: the Canvas city from now on
+      // never a broken Miasto: the Canvas city from now on, on a clean context (the failed frame may have left a
+      // clip, a 'lighter' blend or a transform on it; resizing the canvas resets all of it where reset() is missing)
       CITY_RASTER.status = 'failed'; CITY_RASTER.cache = null;
+      const cx = canvas.getContext('2d');
+      if (cx && typeof cx.reset === 'function') cx.reset(); else canvas.width = canvas.width;
     }
   }
   canvas.__cityRaster = false;
