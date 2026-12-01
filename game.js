@@ -8907,8 +8907,11 @@ function cityRasterGrow(m, w, h, r) {
  *  no scan lines. The silhouette is the solid part of the picture (alpha > 90%, and at least `minLum` bright: the
  *  tower's painted night haze is opaque), closed over small gaps and filled; the line is `thick` device px
  *  (1.25 css px) inside its edge, with a faint 1 px glow outside it. Made once per picture, size and
- *  thickness (`key`), kept in CITY_RASTER.ghosts; drawn at `alpha` in `col`. */
-function cityRasterGhost(g, key, paint, x, y, w, h, col, alpha, minLum = 0, thick = 1, closeR = 1) {
+ *  thickness (`key`), kept in CITY_RASTER.ghosts; drawn at `alpha` in `col`.
+ *  `band` = [y0, y1] (picture px, optional): the silhouette becomes its smoothed left/right edge per row, and the
+ *  rows of the band (the Core tower's ring) take the straight line between the edges just above and below it --
+ *  a smooth, slim outline of the solid body without the ring's lumps. */
+function cityRasterGhost(g, key, paint, x, y, w, h, col, alpha, minLum = 0, thick = 1, closeR = 1, band = null) {
   if (w < 1 || h < 1 || !(alpha > 0)) return;
   const ghosts = CITY_RASTER.ghosts || (CITY_RASTER.ghosts = new Map());
   const k = key + '|' + w + 'x' + h + '|' + thick;
@@ -8927,6 +8930,29 @@ function cityRasterGhost(g, key, paint, x, y, w, h, col, alpha, minLum = 0, thic
     // close small gaps (grow, then shrink: the shrink is a grow of the inverse), then fill what the outside cannot reach
     const inv = (a) => { const o = new Uint8Array(n); for (let i = 0; i < n; i++) o[i] = a[i] ? 0 : 1; return o; };
     m = inv(cityRasterGrow(inv(cityRasterGrow(m, W, H, closeR)), W, H, closeR));
+    if (band) {
+      // per-row edges, the band bridged, then smoothed over a few rows (the picture's pixel noise must not show in the line)
+      const L = new Float32Array(H).fill(-1), R = new Float32Array(H).fill(-1);
+      for (let yy = 0; yy < H; yy++) {
+        let a = -1, z = -1;
+        for (let xx = 0; xx < W; xx++) if (m[yy * W + xx]) { if (a < 0) a = xx; z = xx; }
+        if (a >= 0 && z - a >= 2) { L[yy] = a; R[yy] = z; }
+      }
+      const b0 = Math.round(band[0]) + pad, b1 = Math.round(band[1]) + pad;
+      let u = b0 - 1, v = b1 + 1;
+      while (u > 0 && L[u] < 0) u--;
+      while (v < H - 1 && L[v] < 0) v++;
+      if (u >= 0 && v < H && L[u] >= 0 && L[v] >= 0) for (let yy = u + 1; yy < v; yy++) { const k = (yy - u) / (v - u); L[yy] = L[u] + (L[v] - L[u]) * k; R[yy] = R[u] + (R[v] - R[u]) * k; }
+      const win = Math.max(2, Math.round(h * 0.012)), L2 = new Float32Array(H).fill(-1), R2 = new Float32Array(H).fill(-1);
+      for (let yy = 0; yy < H; yy++) {
+        if (L[yy] < 0) continue;
+        let sl = 0, sr = 0, c = 0;
+        for (let k = Math.max(0, yy - win); k <= Math.min(H - 1, yy + win); k++) if (L[k] >= 0) { sl += L[k]; sr += R[k]; c++; }
+        L2[yy] = sl / c; R2[yy] = sr / c;
+      }
+      m.fill(0);
+      for (let yy = 0; yy < H; yy++) if (L2[yy] >= 0) for (let xx = Math.round(L2[yy]); xx <= Math.round(R2[yy]); xx++) m[yy * W + xx] = 1;
+    }
     const out = new Uint8Array(n), stack = [];
     const seed = (i) => { if (!m[i] && !out[i]) { out[i] = 1; stack.push(i); } };
     for (let x = 0; x < W; x++) { seed(x); seed((H - 1) * W + x); }
@@ -8999,7 +9025,7 @@ function cityRasterFront(g, D, geo, l2, l6, l4) {
     g.fillStyle = 'rgba(80, 240, 250, 0.16)'; g.fillRect(0, qy, W, Math.max(1, Math.round(D)));
   }
   const T = geo.tower, tx = Math.round(T.x * D), ty = Math.round(T.y * D), tw = Math.round(T.w * D), th = Math.round(geo.ground * D) - ty;
-  if (l6 < 1) cityRasterGhost(g, 'tower', (tg) => tg.drawImage(img.tower, 0, 0, tw, th), tx, ty, tw, th, '#50F0FA', 0.5 * (1 - l6), 105, geo.thick, Math.max(2, Math.round(tw * 0.06)));
+  if (l6 < 1) cityRasterGhost(g, 'tower', (tg) => tg.drawImage(img.tower, 0, 0, tw, th), tx, ty, tw, th, '#50F0FA', 0.5 * (1 - l6), 120, geo.thick, Math.max(2, Math.round(tw * 0.02)), [(T.core.y - T.y) * D - 0.1 * th, (T.core.y - T.y) * D + 0.09 * th]);
   if (l6 > 0) { g.globalAlpha = l6; g.drawImage(img.tower, tx, ty, tw, th); g.globalAlpha = 1; }
   if (l4 > 0) {
     // the monorail's track: a dark beam on slim pylons, a dim light strip, behind the buildings
