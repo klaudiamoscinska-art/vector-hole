@@ -27,6 +27,9 @@ Bez P00 i promptów pakietu — oceniasz tylko ten zakres.
 Wczytaj: vh-qa-automation<, vh-save-security | vh-performance — jeśli dotyczy>.
 
 ## Jak recenzujesz
+0. Jeśli pracujesz na modelu innym niż Opus, a diff dotyka obszaru z wiersza `opus`
+   tabeli „Recenzent” w `.claude/skills/gg-koordynator/modele.md` → WERDYKT `STOP`
+   z powodem „wymaga recenzji Opus”.
 1. Przeczytaj cały diff zakresu. Każdy zmieniony plik ma służyć celowi; nic poza zakresem.
 2. Szukaj błędów poprawności, regresji, przypadków brzegowych (telefon 375×667,
    gfx 0/1/2, DPR, brak obrazka, PL/EN), naruszeń niezmienników `CLAUDE.md`
