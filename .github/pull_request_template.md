@@ -18,7 +18,7 @@
 
 ## Odbiór i merge
 
-- [ ] Niezależny odbiór GPT
+- [ ] Niezależna recenzja końcowego SHA: `gg-recenzent` (przez `/gg-koordynator` albo na prośbę właścicielki) lub GPT przekazany przez właścicielkę — werdykt OK; własna ocena koordynatora/wykonawcy się nie liczy
 - [ ] Wyraźna zgoda właścicielki na merge (domyślnie scala właścicielka; Claude tylko przy jawnej autoryzacji tego PR w prompcie — `docs/claude/DEPLOYMENT.md` „Stage flow”)
 - [ ] Po merge: deploy zielony i produkcja sprawdzona (jeśli PR zmienia ścieżki wdrożenia) — albo „bez deploymentu”
 

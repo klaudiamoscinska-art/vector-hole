@@ -43,7 +43,11 @@ Nie powtarzaj: <co już zrobione>. STOP: <warunki>. Bez merge i deploymentu
 <chyba że ten prompt wprost na to pozwala>. Raport i HANDOFF po polsku.
 ```
 
-## HANDOFF_GPT (for the GPT coordinator / reviewer)
+## HANDOFF_RECENZJA (for an external second opinion, e.g. GPT, when the owner asks)
+
+The default review is `gg-recenzent`, launched by `gg-koordynator` with its own
+template (`.claude/skills/gg-koordynator/zlecenie-recenzenta.md`); this pack is
+only for a review the owner relays by hand.
 
 ```
 CEL ODBIORU: <co ma zostać sprawdzone>
