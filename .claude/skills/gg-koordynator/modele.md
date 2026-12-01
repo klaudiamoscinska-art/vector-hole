@@ -21,9 +21,10 @@ tylko dla kroków z ryzykiem dla zapisu, ekonomii, publikacji lub wydajności.
 
 | Zmiana | Model | Effort |
 |---|---|---|
-| Kod gry, `qa/`, workflow, zapis, ekonomia | `opus` | `high` |
+| Rozgrywka, balans, ekonomia, zapis/migracja, wydajność (pętla renderu), workflow/skrypt wydania, bezpieczeństwo | `opus` | `high` |
+| Pozostały kod: menu/UI, teksty (+`I18N_EN`), `qa/` — bez logiki rozgrywki, zapisu i pętli renderu | `sonnet` | `high` |
 | Zasady i bramki: `CLAUDE.md`, `docs/claude/DEPLOYMENT.md`, `docs/E3_ROLLBACK_PLAN.md`, `.claude/agents/`, ten skill | `opus` | `high` |
-| Tylko grafika według istniejącego wzorca (bez nowej logiki) | `opus` | `medium` |
+| Tylko grafika według istniejącego wzorca (bez nowej logiki) | `sonnet` | `high` |
 | Pozostała dokumentacja (GDD, CHANGELOG, raporty) | `sonnet` | `medium` |
 
 ## Koordynator (sesja główna)
