@@ -1,8 +1,13 @@
-// GG-CITY-RASTER-01: the Core City Centrum painted from the WebP bitmaps of city-raster.js (tools/build-city-raster.mjs).
+// GG-CITY-RASTER-01 / -02: the Core City Centrum painted from the WebP bitmaps of city-raster.js (tools/build-city-raster.mjs).
 // Compares THIS checkout (AFTER) with a base checkout (BEFORE, --base=DIR, a git worktree of origin/main):
 //  - CR-1 the module: city-raster.js is imported statically by game.js ('./city-raster.js'), <= 900 KB, holds the sky, the
 //         waterfront, the Core tower and 10 building types x roof / floor / base, every one a WebP that decodes at the size its
-//         meta says (one width per type, the floor tile as wide as the roof and the base)
+//         meta says (one width per type, the floor tile as wide as the roof and the base); GG-CITY-RASTER-02: the 17 stage
+//         bitmaps of Paczka B (crane head + mast, 5 + 5 signs, track tile, pillar, train, bridge tile, drone) decode at their meta
+//         sizes, and the module's header names all three source packages
+//  - CR-2b the stage elements of Miasto are drawn from those bitmaps (canvas.__stageArt, counted per frame): the crane while a
+//         building rises (LVL 1-5, also at 99% charge), signs from LVL 3, track + pillars + train + bridges from LVL 4, drones
+//         from LVL 5, nothing before its stage; the crane's top never over the headline (skyTop)
 //  - CR-2 Miasto at LVL 1 / 3 / 6 (+ 99% charge at LVL 1-5) on 390x844, 375x667, 1280x720, 320x568 and a DPR 3 phone: the bitmaps arrive (canvas.__cityRaster), the stage
 //         is the saved level, nothing rises over the headline, the picture is not empty, three different cities (lit share
 //         LVL 1 < 3 < 6), no runtime errors
@@ -44,7 +49,7 @@ const FRAME = async ({ L, c, sector, t }) => {
   const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
   let lit = 0, sum = 0, sum2 = 0, n = 0;
   for (let i = 0; i < d.length; i += 16) { const v = d[i] + d[i + 1] + d[i + 2]; if (v > 300) lit++; sum += v; sum2 += v * v; n++; }
-  return { raster: cv.__cityRaster, stage: cv.__skyline && cv.__skyline.stage, skyline: cv.__skyline && cv.__skyline.top, textBottom: pitch.offsetTop + pitch.offsetHeight - cv.offsetTop, lit: lit / n, spread: Math.sqrt(Math.max(0, sum2 / n - (sum / n) ** 2)), url: cv.toDataURL(), sil: cv.__silhouettes || null };
+  return { art: cv.__stageArt || null, skyTop: cv.__skyline && cv.__skyline.skyTop, raster: cv.__cityRaster, stage: cv.__skyline && cv.__skyline.stage, skyline: cv.__skyline && cv.__skyline.top, textBottom: pitch.offsetTop + pitch.offsetHeight - cv.offsetTop, lit: lit / n, spread: Math.sqrt(Math.max(0, sum2 / n - (sum / n) ** 2)), url: cv.toDataURL(), sil: cv.__silhouettes || null };
 };
 
 async function moduleChecks() {
@@ -57,7 +62,9 @@ async function moduleChecks() {
   const r = await g.page.evaluate(async () => {
     const { CITY_RASTER_META: M, CITY_RASTER_DATA: D } = await import('/city-raster.js');
     const size = async (u) => { const im = new Image(); im.src = u; await im.decode(); return [im.naturalWidth, im.naturalHeight, u.startsWith('data:image/webp;base64,')]; };
-    const res = { bg: await size(D.bg), waterfront: await size(D.waterfront), tower: await size(D.tower), mod: {} };
+    const res = { bg: await size(D.bg), waterfront: await size(D.waterfront), tower: await size(D.tower), mod: {}, stage: {} };
+    for (const k of ['crane', 'mast', 'track', 'pillar', 'train', 'bridge', 'drone']) res.stage[k] = await size(D.stage[k]);
+    for (const k of ['signV', 'signH']) for (const c of Object.keys(D.stage[k])) res.stage[k + '/' + c] = await size(D.stage[k][c]);
     for (const id of Object.keys(D.mod)) res.mod[id] = { roof: await size(D.mod[id].roof), floor: await size(D.mod[id].floor), base: await size(D.mod[id].base) };
     return { res, M };
   });
@@ -66,6 +73,14 @@ async function moduleChecks() {
   const okMod = ids.join() === '01,02,03,04,05,06,07,08,09,10' && ids.every(id => ['roof', 'floor', 'base'].every(p => res.mod[id][p][2] && res.mod[id][p][0] === M.mod[id].w && res.mod[id][p][1] === M.mod[id][p]));
   const okLayers = [['bg', M.bg], ['waterfront', M.waterfront], ['tower', M.tower]].every(([k, m]) => res[k][2] && res[k][0] === m.w && res[k][1] === m.h);
   out.push(report('CR-1 every bitmap is a WebP that decodes at its meta size: sky, waterfront, tower, 10 types x roof / floor / base of one width', okMod && okLayers && M.waterfront.lamps.length >= 4, JSON.stringify({ bg: res.bg, waterfront: res.waterfront, tower: res.tower, types: ids.length, lamps: M.waterfront.lamps.length })));
+  // GG-CITY-RASTER-02: the stage bitmaps
+  const MS = M.stage, wantSt = { crane: MS.crane, mast: MS.mast, track: MS.track, pillar: MS.pillar, train: MS.train, bridge: MS.bridge, drone: MS.drone };
+  for (const c of ['cyan', 'fiolet', 'roz', 'ziel', 'zloto']) { wantSt['signV/' + c] = MS.signV; wantSt['signH/' + c] = MS.signH; }
+  const stNames = Object.keys(wantSt), okStage = stNames.length === 17 && stNames.every(k => res.stage[k] && res.stage[k][2] && res.stage[k][0] === wantSt[k].w && res.stage[k][1] === wantSt[k].h) && Object.keys(res.stage).length === 17;
+  out.push(report('CR-1 the 17 stage bitmaps (Paczka B: crane head + mast, 5 vertical + 5 horizontal signs, track tile, pillar, train, bridge tile, drone) are WebP and decode at their meta sizes', okStage, JSON.stringify(Object.fromEntries(stNames.map(k => [k, res.stage[k] && res.stage[k].slice(0, 2).join('x')])))));
+  const tool = fs.readFileSync(path.join(ROOT, 'tools', 'build-city-raster.mjs'), 'utf8');
+  const packs = ['GLITCH_GULP_Core_City_Asset_Pack_v1', 'GLITCH_GULP_Nabrzeze_FINAL', 'GLITCH_GULP_Core_City_Paczka_B_FINAL'];
+  out.push(report('CR-1 the module header and the build tool name all three source packages, and point at no local path', packs.every(n => src.slice(0, 1500).includes(n) && tool.slice(0, 1800).includes(n)) && !/koordynacja|[A-Za-z]:[\/]/.test(src.slice(0, 1500) + tool.slice(0, 3500)), packs.join(', ')));
   out.push(report('CR-1 no runtime errors', g.errors.length === 0, g.errors.slice(0, 2).join(' | ')));
   await g.browser.close(); server.close();
   return out;
@@ -93,6 +108,24 @@ async function miastoChecks(url) {
     // the waterfront is never drawn above its own resolution (device px per source px <= 1)
     out.push(report(`CR-2 ${tag}: the waterfront (trees, bushes) is drawn at most 1:1 with its bitmap`, [...all, L[6]].every(x => x.sil && x.sil.sw <= 1.0001), JSON.stringify([...new Set([...all, L[6]].map(x => x.sil && +x.sil.sw.toFixed(3)))])));
     if (h >= 667) out.push(report(`CR-2 ${tag}: three different cities -- lit share LVL 1 < LVL 3 < LVL 6`, L[1].lit < L[3].lit && L[3].lit < L[6].lit && new Set([L[1].url, L[3].url, L[6].url]).size === 3, JSON.stringify(rows.map(x => [x.lv, x.lit]))));
+    // GG-CITY-RASTER-02: the stage elements come from the Paczka B bitmaps (counted per frame in canvas.__stageArt). A short panorama
+    // (375x667, 320x568: the sky under the headline is a few dozen px) may leave out what does not fit (signs, pillars, bridges).
+    const big = h >= 700, A = (x) => x.art || {}, n = (x, k) => A(x)[k] || 0;
+    const exp = (x) => {
+      const st = x.stage, bad = [];
+      if ((st <= 5) !== (n(x, 'crane') === 1)) bad.push('crane');
+      if (st >= 3 && big && n(x, 'signsH') + n(x, 'signsV') < 2) bad.push('signs');
+      if (st < 3 && n(x, 'signsH') + n(x, 'signsV') > 0) bad.push('signs early');
+      if (st >= 4 && !(n(x, 'train') === 1 && n(x, 'track') >= 1)) bad.push('train/track');
+      if (st >= 4 && big && !(n(x, 'pillars') >= 3 && n(x, 'bridges') >= 1)) bad.push('pillars/bridges');
+      if (st < 4 && (n(x, 'train') || n(x, 'track') || n(x, 'pillars') || n(x, 'bridges'))) bad.push('rail early');
+      if (st >= 5 && n(x, 'drones') !== 4) bad.push('drones');
+      if (st < 5 && n(x, 'drones')) bad.push('drones early');
+      return bad;
+    };
+    const frames = [...F99, ...[1, 3, 6].map(lv => L[lv])];
+    out.push(report(`CR-2b ${tag}: Miasto's stage elements are drawn from the Paczka B bitmaps (crane LVL 1-5 -- also at 99% --, signs LVL 3+, track + pillars + train + bridges LVL 4+, drones LVL 5+; none before its stage)`, frames.every(x => x.raster === true && x.art && !exp(x).length), JSON.stringify(frames.map(x => [x.stage, exp(x), x.art]))));
+    out.push(report(`CR-2b ${tag}: the crane (head and all) never rises over the headline (skyTop), at 99% charge too`, F99.every(x => x.art && x.art.crane === 1 && x.skyline >= x.skyTop - 0.01), JSON.stringify(F99.map(x => [x.stage, +x.skyline.toFixed(1), x.skyTop]))));
     out.push(report(`CR-2 ${tag}: no runtime errors`, g.errors.length === 0, g.errors.slice(0, 2).join(' | ')));
     await g.browser.close();
   }

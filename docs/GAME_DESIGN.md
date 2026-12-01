@@ -839,9 +839,19 @@ Zasada: na każdym ekranie jedna oczywista akcja, widoczna bez przewijania
   miniaturę miasta przy każdym poziomie. **GG-CITY-RASTER-01:** Centrum
   jest malowaną panoramą z bitmap (niebo z mglistym miastem, nabrzeże z
   drzewkami i latarniami, 10 typów budynków składanych z dachu, pięter i
-  parteru, Wieża Rdzenia); kolejne 3 budynki (i wieża przed LVL 6)
-  to tylko 2 ciemne, mgliste sylwetki (jak dalekie miasto), budowany budynek rośnie piętro po piętrze pod dźwigiem,
-  latarnie zapalają się na LVL 2. Etapy, liczba budynków i wysokości bez
+  parteru, Wieża Rdzenia); z kolejnych budynków widać tylko 2 następne
+  (na miniaturze mapy nagród 1) jako ciemne, mgliste sylwetki (jak dalekie
+  miasto), tak samo Wieża Rdzenia przed LVL 6; budowany budynek rośnie piętro po piętrze pod dźwigiem,
+  latarnie zapalają się na LVL 2. **GG-CITY-RASTER-02:** elementy etapów
+  też są malowane (Paczka B z ChatGPT): dźwig (głowica + powtarzany
+  maszt, hak i czerwone światło w kodzie), szyldy w pięciu kolorach
+  palety (LVL 3), tor kolejki na filarach, skład kolejki i szklane
+  kładki między wieżami (LVL 4), drony (LVL 5); ruch, migotanie i
+  światełka zostają w kodzie. Kładki rysują się teraz naprawdę (do 3,
+  rozłożone wzdłuż panoramy; przechodzą przed budynkiem pośrodku), a
+  szyld pionowy pojawia się na co trzecim budynku od LVL 3 — oba
+  wcześniej nie wychodziły z warunku w kodzie; na bardzo niskiej
+  panoramie (320×568) mieści się mniej elementów. Etapy, liczba budynków i wysokości bez
   zmian; bez bitmap (zanim się wczytają) rysuje się miasto Canvas. Po LVL 6 Centrum się nie
   zmienia; dalsze poziomy budują Drugi brzeg (CITY-2, `drawShoreScene()`:
   ta sama panorama z boku, te same budynki, dźwig i ulica, plus most,
