@@ -20,10 +20,22 @@ approval given for one PR or stage never carries over to another.
    `main`, never force. A push of a branch publishes nothing.
 4. **PR** — only when the owner's prompt asks: one PR to `main` with the
    changes, the gates as `PASS / FAIL / NOT RUN` against the base, what was not
-   verified, a review pack for GPT and the HANDOFF. Opening a PR deploys nothing.
-5. **GPT's independent review** — relayed by the owner. Fixes are new commits
-   on the same branch (no force-push, no rewritten history) with the affected
-   checks re-run.
+   verified, the independent review's verdict and the HANDOFF. Opening a PR
+   deploys nothing.
+5. **Independent review** (GG-KOORD-01, owner decision A1/B1 2026-12-01) —
+   either counts as the full review: (a) the `gg-recenzent` agent
+   (`.claude/agents/gg-recenzent.md`: fresh context, no edit tools — the shell
+   remains, so "no edits" is an instruction, not a lock — Opus high), launched
+   by `gg-koordynator` or, in a stage run without it, on the owner's request
+   from any session, given the task, the branch and SHA range and the claimed
+   test results, never the executor's reasoning; verdict `OK` / `DO POPRAWY` /
+   `STOP`; or (b) GPT, relayed by the owner (pack: `HANDOFF_RECENZJA` in
+   `docs/claude/HANDOFF_TEMPLATE.md`). The coordinator's or the executor's own
+   assessment never counts. The same applies wherever `docs/E3_ROLLBACK_PLAN.md`
+   asks for an independent review. The review must cover the PR's final SHA:
+   any commit after it needs a review of the delta.
+   Fixes are new commits on the same branch (no force-push, no rewritten
+   history) with the affected checks re-run.
 6. **Merge** — after the review, on the owner's explicit approval for this PR.
    Default: the owner merges. Claude merges only when the current prompt
    explicitly authorizes it for this PR (`CLAUDE.md`), and only after the

@@ -27,6 +27,52 @@ Hard rules (from the pack, consistent with v22): Arena First; Arena independent 
 - (DOCS-1) `vh-director` says "21" skills (there are 22) and proposes a `decision-log.md` under `docs/`, which does not exist — owner decisions live in `docs/GAME_DESIGN.md` §7, `docs/CHANGELOG.md` and the stage reports; don't create a parallel log.
 - (GG-PAGES-FIX-01, 2026-11-24, owner + GPT decision) `check_pages_workflow.py` `job_check()` treats every job that holds `actions/upload-pages-artifact@` as a deployment job and requires the fixed `github-pages` environment on it. That rule is outdated for this workflow: the Pages artifact is uploaded as the last gated step of the `build` job (`steps.assemble.outputs.deploy == 'true'`), separately from `actions/deploy-pages@` in the `deploy` job, because a lookup right after an upload in the same job missed the artifact (runs 45408485316 and 45409569381, actions/deploy-pages#451). Only the `deploy` job may use the `github-pages` environment — binding `build` to it would create deployment records for builds and break the L1 ledger (a `success` record means "published"). The original checker therefore reports exactly one expected FAIL: `ERROR: deploy-pages.yml: deployment job build has no fixed github-pages environment` (exit 1). `qa/release.mjs` accepts only that exact single error (reported as `PACK CHECKER: KNOWN EXCEPTION — GG-PAGES-FIX-01`, never as PASS) and checks the rest itself (one upload, in `build`, gated; `github-pages` only on `deploy`; fingerprint, live check, ledger, recovery, verify-live). Any other checker error, a different exit code or a checker that did not run is a real regression. This is not a general waiver of the Pages checks; the pack itself stays unedited.
 
+- (GG-KOORD-01, 2026-12-01, owner decision) `vh-director` overlaps the coordinator `gg-koordynator` (choosing skills, steering a task): under `/gg-koordynator` it is not loaded. `vh-vector-art` covers SVG/Canvas only — raster graphics from ChatGPT go to `vh-game-engineer` (table below). Neither pack file is edited.
+
+## Coordinator `gg-koordynator` (GG-KOORD-01, outside the pack)
+
+The owner's own skill, not part of the `vh-*` pack (the pack's ZIP updates never
+touch it). It replaces GPT as the coordinator; ChatGPT stays only for generating
+raster images, which Claude cannot do. Owner decision A1/B1 (2026-12-01): the
+pre-merge and rollback reviews are done by `gg-recenzent` (through the
+coordinator or on the owner's request from any session) or by GPT relayed by the
+owner — either counts in full (`docs/claude/DEPLOYMENT.md` step 5).
+
+| Part | File |
+|---|---|
+| Flow, stages, STOP rules (only the owner starts it: `disable-model-invocation`) | `.claude/skills/gg-koordynator/SKILL.md` |
+| Skills, model, effort and mode per step | `.claude/skills/gg-koordynator/modele.md` |
+| Executor order + report format | `.claude/skills/gg-koordynator/zlecenie-wykonawcy.md` |
+| Reviewer order + verdict format | `.claude/skills/gg-koordynator/zlecenie-recenzenta.md` |
+| ChatGPT graphics: spec, preview prompt, final ZIP prompt, intake | `.claude/skills/gg-koordynator/grafika-chatgpt.md` |
+| Package check (headers only, no dependencies, dev-only) | `.claude/skills/gg-koordynator/sprawdz-paczke.mjs` |
+| Task state template | `.claude/skills/gg-koordynator/stan-szablon.md` |
+| Executor subagent (all tools, default Sonnet) | `.claude/agents/gg-wykonawca.md` |
+| Reviewer subagent (no Edit/Write, default Opus high; also on the owner's request outside the coordinator) | `.claude/agents/gg-recenzent.md` |
+| Package check self-test (synthetic PNG/WebP/JPEG, no dependencies) | `.claude/skills/gg-koordynator/test-sprawdz-paczke.mjs` |
+
+Flow: analysis → task card (owner accepts) → [graphics: preview in ChatGPT →
+owner accepts the look → final ZIP → package check] → executor (subagent by
+default, a separate thread for big stages) → coordinator checks the report
+against git and logs → independent review → max 2 fix rounds → the owner's
+test list and a recommendation `AKCEPTUJ / POPRAW / ODRZUĆ` → push, PR, merge
+each only on the owner's explicit approval (`docs/claude/DEPLOYMENT.md`).
+Task files live in the main checkout's `.claude/koordynacja/<id>/`
+(git-ignored, absolute paths so worktrees reach them): `STAN.md`, `ZLECENIE.md`,
+`RAPORT.md`, `RECENZJA.md`, `grafika/`, plus one shared `DZIENNIK.md` (one line per
+closed, rejected or paused task: decisions, accepted graphics style, PR) that a
+new task reads first — the coordinator's memory across sessions. Executors run
+no separate P00: the stage's own base + candidate runs are the gates (below).
+`node qa/instructions.mjs` checks the
+parts exist and that the reviewer has no edit tools.
+
+Known limits: the rules in the orders are instructions, not a technical
+lock (a hard block on push/merge would be a permission rule or hook in the
+project's Claude Code settings — owner decision); a skill or agent that is not
+committed is visible only in the checkout that has the files; the reviewer is
+another Claude, so it shares some blind spots — the owner can ask for GPT as a
+second opinion (`HANDOFF_RECENZJA`).
+
 ## Choosing skills (DOCS-1)
 
 Pick 1–3 per task; the slash command of the main one first, helpers only when
@@ -36,6 +82,11 @@ the task really reaches their area. Typical sets:
 |---|---|---|
 | Arena rules, feel, rivals | `vh-arena-gameplay` | `vh-ux-gamefeel`, `vh-qa-automation` |
 | Engine code, refactor (E4) | `vh-game-engineer` | `vh-qa-automation`, `vh-performance` |
+| Raster graphics from ChatGPT (bitmaps, textures) | `vh-game-engineer` | `vh-performance`, `vh-mobile-accessibility` |
+| Vector graphics (SVG / Canvas code) | `vh-vector-art` | `vh-performance` |
+| Menu screens, HUD, readability | `vh-ux-gamefeel` | `vh-mobile-accessibility`, `vh-narrative-localization` |
+| UI copy PL/EN | `vh-narrative-localization` | — |
+| Audio | `vh-audio` | `vh-performance` |
 | Missions, campaign content | `vh-mission-content` | `vh-narrative-localization` |
 | Economy, prices, boosters | `vh-progression-economy` | `vh-save-security` (any save field) |
 | Saves, migration, XSS | `vh-save-security` | `vh-qa-automation` |

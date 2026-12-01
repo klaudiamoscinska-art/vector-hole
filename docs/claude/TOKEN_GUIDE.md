@@ -45,7 +45,7 @@ Everything else costs tokens only when read. Typical on-demand sizes:
    (`docs/claude/HANDOFF_TEMPLATE.md`, "Resuming" first), not from
    re-analysing old reports, CHANGELOG or evidence folders.
 9. **Prompts can be short.** The standing rules (Polish, production `main`
-   protection, preflight, evidence, HANDOFFs, GPT review before a merge)
+   protection, preflight, evidence, HANDOFFs, independent review before a merge)
    are in `CLAUDE.md` — a task prompt only needs the goal, scope, STOP
    conditions and anything that differs from the standing rules (e.g. an
    explicit merge authorization).
@@ -57,6 +57,13 @@ Everything else costs tokens only when read. Typical on-demand sizes:
 | Runtime game logic, save/migration, release/workflow, security, hard debugging, final review before a PR | most capable (Opus) |
 | Running QA and reading results, small test fixes, docs/CHANGELOG updates, report drafting, packaging | mid tier (Sonnet) |
 | Summarising long logs, mechanical edits, manifests/checksums, file inventories | fastest (Haiku) |
+
+Under `/gg-koordynator` the coordinator picks the model **and effort** for each
+delegated step itself (subagents get them per call; a separate thread gets
+`/model` + `/effort` lines to paste); its table, consistent with the one above,
+is `.claude/skills/gg-koordynator/modele.md`. Delegation has a fixed cost (a
+subagent starts with an empty context), so the coordinator puts the analysis
+results into the order instead of letting the executor search again.
 
 Switch with `/model` in Claude Code. A cheaper model still follows
 `CLAUDE.md`; if it hits a save, release or economy question, hand the step

@@ -71,7 +71,7 @@ F2 **nie** wyłącza E3. Root zostaje zamrożony, a klasyczny `game.js` trafia d
 | 3 | F1: `git checkout <GOOD_SHA> -- index.html game.js style.css`. F2: `git checkout 63b50d0f470272aed8734c7854dda24b4f61e712 -- index.html game.js`. Nic więcej. | — |
 | 4 | Lokalna kontrola bez publikacji: `mkdir -p /tmp/frozen && git show 63b50d0:game.js > /tmp/frozen/game.js && git show 63b50d0:style.css > /tmp/frozen/style.css`, potem `node --experimental-vm-modules .github/scripts/assemble-release.mjs assemble --source worktree --repo . --id rollbacktest --frozen-dir /tmp/frozen --no-live-anchor --out /tmp/rb` i `node --experimental-vm-modules .github/scripts/assemble-release.mjs verify --release /tmp/rb`; oba exit 0. `grep -n 'SAVE_SCHEMA_VERSION =' game.js` ≥ najwyższego opublikowanego (dziś `13`). | — |
 | 5 | Commit, push gałęzi, PR do `main` (nie Draft; tytuł „rollback E3: BAD → GOOD”), bez innych zmian. | **właścicielka** (push, PR) |
-| 6 | Merge PR = publikacja produkcyjna (zwykły push na `main`). | **właścicielka** (+ odbiór GPT, jeśli czas pozwala) |
+| 6 | Merge PR = publikacja produkcyjna (zwykły push na `main`). | **właścicielka** (+ niezależna recenzja — `gg-recenzent` lub GPT — jeśli czas pozwala) |
 | 7 | Monitoring runu: step summary pokazuje `Current release: v/<C>/`, a tabela „kept because” zawiera `BAD` (`live now`) i wcześniejsze opublikowane. | — |
 | 8 | Weryfikacja: `verify-live` zielony; ręcznie `curl` + `sha256sum` dla `index.html` (wskazuje `v/<C>/`), root (= piny), `v/<C>/game.js` (= bajty GOOD); test na iPhonie (Chrome + aplikacja z ikony, PL/EN/ES) i desktopie; zapis: ten sam postęp, `schemaVersion 13`. | właścicielka (test urządzenia) |
 
@@ -90,7 +90,7 @@ Każdy scenariusz: **Warunek → Zgody → Czynności → Kontrole → STOP → 
   1. Odczytać kod wyjścia i linię `RELEASE CHECK FAILED` / `INFRASTRUCTURE FAILURE` z logu kroku.
   2. **4**: nic do zrobienia (publikuje nowszy run). **3**: odczekać (sieć, limit API, rekord w toku; §2.6, §2.2), potem jeden `workflow_dispatch`. **1** z treścią gry (składnia, import, hook QA, CSS `url()`): naprawić commitem naprzód (§1), nigdy revertem. **2**: błąd workflow, STOP.
 - **Kontrole:** żywy `index.html` ma hash ostatniej publikacji (rekord `success`); żadnego nowego rekordu `github-pages` z tego runu.
-- **STOP (eskalacja do GPT i właścicielki, bez prób na ślepo):** komunikat zawiera `immutability`, `ledger disagrees`, `pins need review`, `off main's first-parent chain`, `cannot be rebuilt`, `over the limit of 60`, `not github-actions`, `long after its creation`, `the live release is incomplete`, `content-type`, albo exit 2. To przypadki z §2.5, §2.7, §2.8, §2.10.
+- **STOP (eskalacja do właścicielki i niezależnej recenzji — `gg-recenzent` lub GPT — bez prób na ślepo):** komunikat zawiera `immutability`, `ledger disagrees`, `pins need review`, `off main's first-parent chain`, `cannot be rebuilt`, `over the limit of 60`, `not github-actions`, `long after its creation`, `the live release is incomplete`, `content-type`, albo exit 2. To przypadki z §2.5, §2.7, §2.8, §2.10.
 - **Sukces:** kolejny build zielony; produkcja przez cały czas serwowała poprzednie wydanie.
 
 ### 2.2 FAIL w jobie `deploy`
@@ -126,7 +126,7 @@ Każdy scenariusz: **Warunek → Zgody → Czynności → Kontrole → STOP → 
 ### 2.4 Deployment poprawny, gra nie działa
 
 - **Warunek:** wszystkie 3 joby zielone, a test na urządzeniu pokazuje brak startu, czarny ekran, błąd JS albo utratę postępu. `verify-live` tego nie wykrywa: sprawdza bajty i MIME, nie start gry (S3: wydanie z `throw` na starcie przeszło CI i `verify-live`).
-- **Zgody:** właścicielka (merge rollbacku = publikacja); GPT, jeśli czas pozwala.
+- **Zgody:** właścicielka (merge rollbacku = publikacja); niezależna recenzja (`gg-recenzent` lub GPT), jeśli czas pozwala.
 - **Czynności:** §1.3. F1, jeśli istnieje wcześniejsze dobre wydanie wersjonowane; F2, jeśli to pierwsze wydanie E3 albo problem dotyczy ES module. Jeśli zniknął postęp: **najpierw** §2.11, nie czyścić danych przeglądarki.
 - **Kontrole:** §1.3 krok 4 i 8; stara karta / aplikacja z ikony po zamknięciu i ponownym otwarciu ładuje `v/<C>/`.
 - **STOP:** build commita naprzód odmawia z przyczyn innych niż błąd treści C → §2.7/§2.8; utrata zapisu nie ustępuje po rollbacku → §2.11.
@@ -139,7 +139,7 @@ Każdy scenariusz: **Warunek → Zgody → Czynności → Kontrole → STOP → 
   - (b) **w artefakcie** brakuje pliku → `verify` / bash STOP przed uploadem (`qa/release.mjs`);
   - (c) **na żywej stronie, wydanie żywe** (anchor): 404, inne bajty albo zły MIME → precheck exit 1 (S5: 404, `text/plain`), więc **standardowy rollback jest zablokowany**;
   - (d) **na żywej stronie, inne zachowane wydanie** (nie anchor): precheck tego nie sprawdza; każdy udany build publikuje cały artefakt od nowa z Gita, więc odtwarza też te katalogi.
-- **Zgody:** (a)/(b) poprawka = nowy PR (właścicielka); (c) każde działanie poza czekaniem — właścicielka + GPT; (d) `workflow_dispatch` — właścicielka.
+- **Zgody:** (a)/(b) poprawka = nowy PR (właścicielka); (c) każde działanie poza czekaniem — właścicielka + niezależna recenzja (`gg-recenzent` lub GPT); (d) `workflow_dispatch` — właścicielka.
 - **Czynności:** (a)/(b) naprawa źródła commitem naprzód, nigdy przez usunięcie wydania z retencji. (c) odczekać 15–30 min, ponowić raz (`workflow_dispatch`); jeśli stan trwa, a przyczyną jest 404 albo zły MIME → §4 (klasa A); inne bajty → STOP. (d) jeden `workflow_dispatch` na `main`.
 - **Kontrole:** precheck PASS; step summary zawiera wszystkie wymagane id; `verify-live` PASS (sprawdza każdy plik artefaktu, także starsze `v/<id>/`).
 - **STOP:** (a) zawsze; (c) przy **innych bajtach** pod istniejącym id (immutability — nigdy nie nadpisywać), przy HTTP innym niż 404, albo gdy recovery (§4) też odmawia.
@@ -159,7 +159,7 @@ Każdy scenariusz: **Warunek → Zgody → Czynności → Kontrole → STOP → 
 
 - **Warunek:** assemble exit 1 z `ledger disagrees with the live site` (żywe id ≠ ostatnia udana publikacja w ledgerze; żywa strona wersjonowana, a ledger nie zna udanej publikacji wersjonowanej; żywa klasyczna, a ledger mówi o wersjonowanej) albo `the live release's deployment … is now …` (S7).
 - **Typowe przyczyny:** opóźnienie API po świeżym deployu (przejściowe); `deploy-pages` zgłosił błąd po faktycznej publikacji (R9); CDN/Pages serwuje inne wydanie niż ostatnie udane.
-- **Zgody:** właścicielka + GPT dla każdego kroku poza czekaniem.
+- **Zgody:** właścicielka + niezależna recenzja (`gg-recenzent` lub GPT) dla każdego kroku poza czekaniem.
 - **Czynności:**
   1. Zapisać: żywe id (słownik), ostatni rekord `success` i jego SHA, czas.
   2. Przejściowe: odczekać 15–30 min, jeden `workflow_dispatch`.
@@ -172,7 +172,7 @@ Każdy scenariusz: **Warunek → Zgody → Czynności → Kontrole → STOP → 
 
 - **Warunek:** build commita naprzód (§1) kończy się w `Check the live site before deploying` exit 1: żywe `v/<id>/` niekompletne albo zły MIME (S5, §2.5c); żywy klasyczny `index.html` ≠ pin (S9); root ≠ piny („the root pair was overwritten”); żywy `index.html` 404 (Pages wyłączone; `qa/release.mjs`). Albo assemble: żywe wydanie spoza łańcucha `main` (S10), §2.7.
 - **Fakt:** każdy build, także commit naprzód, zaczyna od precheck i porównania ledgera z żywą stroną. W tych stanach **żadna standardowa procedura nie opublikuje gry.**
-- **Zgody:** właścicielka + GPT dla każdego kroku poza czekaniem.
+- **Zgody:** właścicielka + niezależna recenzja (`gg-recenzent` lub GPT) dla każdego kroku poza czekaniem.
 - **Czynności:**
   1. Sklasyfikować przyczynę z komunikatu `RELEASE CHECK FAILED`.
   2. Przejściowe (propagacja CDN, opóźnienie API): czekać 15–30 min, ponowić raz.
@@ -256,7 +256,7 @@ Wszystkie naraz:
 
 ### 4.4 Zgody
 
-Właścicielka: decyzja i uruchomienie (tylko ona przejdzie autoryzację). GPT: odbiór decyzji, jeśli czas pozwala. Bez zgody właścicielki nikt nie uruchamia recovery; workflow nigdy nie robi tego sam.
+Właścicielka: decyzja i uruchomienie (tylko ona przejdzie autoryzację). Niezależna recenzja (`gg-recenzent` lub GPT): odbiór decyzji, jeśli czas pozwala. Bez zgody właścicielki nikt nie uruchamia recovery; workflow nigdy nie robi tego sam.
 
 ### 4.5 Czynności
 
@@ -275,7 +275,7 @@ Właścicielka: decyzja i uruchomienie (tylko ona przejdzie autoryzację). GPT: 
 - Ręcznie: root = piny (§2.9), żywy `index.html` → `v/<main>/`, odbudowany plik ma hash z manifestu.
 - Gra na iPhonie i desktopie; zapis: ten sam postęp, `schemaVersion 13` (§2.11).
 
-### 4.7 STOP — recovery tego nie naprawia (eskalacja do GPT i właścicielki)
+### 4.7 STOP — recovery tego nie naprawia (eskalacja do właścicielki i niezależnej recenzji)
 
 | Stan | Komunikat | Dlaczego STOP | Dalej |
 |---|---|---|---|
