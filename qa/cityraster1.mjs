@@ -3,7 +3,7 @@
 //  - CR-1 the module: city-raster.js is imported statically by game.js ('./city-raster.js'), <= 900 KB, holds the sky, the
 //         waterfront, the Core tower and 10 building types x roof / floor / base, every one a WebP that decodes at the size its
 //         meta says (one width per type, the floor tile as wide as the roof and the base)
-//  - CR-2 Miasto at LVL 1 / 3 / 6 on 390x844, 375x667, 1280x720 and 320x568: the bitmaps arrive (canvas.__cityRaster), the stage
+//  - CR-2 Miasto at LVL 1 / 3 / 6 (+ 99% charge at LVL 1-5) on 390x844, 375x667, 1280x720, 320x568 and a DPR 3 phone: the bitmaps arrive (canvas.__cityRaster), the stage
 //         is the saved level, nothing rises over the headline, the picture is not empty, three different cities (lit share
 //         LVL 1 < 3 < 6), no runtime errors
 //  - CR-3 the bitmaps failing to decode: the Canvas Centrum, no runtime error (its pixels vs the base: qa/city2.mjs)
@@ -44,7 +44,7 @@ const FRAME = async ({ L, c, sector, t }) => {
   const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
   let lit = 0, sum = 0, sum2 = 0, n = 0;
   for (let i = 0; i < d.length; i += 16) { const v = d[i] + d[i + 1] + d[i + 2]; if (v > 300) lit++; sum += v; sum2 += v * v; n++; }
-  return { raster: cv.__cityRaster, stage: cv.__skyline && cv.__skyline.stage, skyline: cv.__skyline && cv.__skyline.top, textBottom: pitch.offsetTop + pitch.offsetHeight - cv.offsetTop, lit: lit / n, spread: Math.sqrt(Math.max(0, sum2 / n - (sum / n) ** 2)), url: cv.toDataURL() };
+  return { raster: cv.__cityRaster, stage: cv.__skyline && cv.__skyline.stage, skyline: cv.__skyline && cv.__skyline.top, textBottom: pitch.offsetTop + pitch.offsetHeight - cv.offsetTop, lit: lit / n, spread: Math.sqrt(Math.max(0, sum2 / n - (sum / n) ** 2)), url: cv.toDataURL(), outl: cv.__outlines || null };
 };
 
 async function moduleChecks() {
@@ -73,16 +73,27 @@ async function moduleChecks() {
 
 async function miastoChecks(url) {
   const out = [];
-  for (const [w, h] of [[390, 844], [375, 667], [1280, 720], [320, 568]]) {
-    const g = await open(url, { w, h, dsf: w < 600 ? 2 : 1 });
+  // (the 5th frame is a phone at DPR 3: the thin outlines and the waterfront scale are in device px)
+  for (const [w, h, dsf] of [[390, 844, 2], [375, 667, 2], [1280, 720, 1], [320, 568, 2], [390, 844, 3]]) {
+    const g = await open(url, { w, h, dsf });
     await g.page.waitForFunction(() => document.getElementById('hubCityCanvas').__cityRaster === true, null, { timeout: 8000 }).catch(() => {});
     const L = {};
     for (const lv of [1, 3, 6]) L[lv] = await g.page.evaluate(FRAME, { L: lv, c: 30, sector: 'center', t: 7.5 });
     const rows = Object.entries(L).map(([lv, x]) => ({ lv: +lv, raster: x.raster, stage: x.stage, skyline: Math.round(x.skyline), text: x.textBottom, lit: +x.lit.toFixed(4), spread: Math.round(x.spread) }));
-    out.push(report(`CR-2 ${w}x${h}: the painted Centrum at LVL 1 / 3 / 6 (bitmaps in, the stage = the level, a picture -- not one flat color)`, rows.every(x => x.raster === true && x.stage === x.lv && x.spread > 20), JSON.stringify(rows)));
-    out.push(report(`CR-2 ${w}x${h}: nothing rises over the headline`, rows.every(x => x.skyline >= x.text - 2), JSON.stringify(rows.map(x => [x.lv, x.skyline, x.text]))));
-    if (h >= 667) out.push(report(`CR-2 ${w}x${h}: three different cities -- lit share LVL 1 < LVL 3 < LVL 6`, L[1].lit < L[3].lit && L[3].lit < L[6].lit && new Set([L[1].url, L[3].url, L[6].url]).size === 3, JSON.stringify(rows.map(x => [x.lv, x.lit]))));
-    out.push(report(`CR-2 ${w}x${h}: no runtime errors`, g.errors.length === 0, g.errors.slice(0, 2).join(' | ')));
+    const tag = `${w}x${h} DPR ${dsf}`;
+    out.push(report(`CR-2 ${tag}: the painted Centrum at LVL 1 / 3 / 6 (bitmaps in, the stage = the level, a picture -- not one flat color)`, rows.every(x => x.raster === true && x.stage === x.lv && x.spread > 20), JSON.stringify(rows)));
+    out.push(report(`CR-2 ${tag}: nothing rises over the headline`, rows.every(x => x.skyline >= x.text - 2), JSON.stringify(rows.map(x => [x.lv, x.skyline, x.text]))));
+    // 99% charge: the building just short of its roof (and the next ones) must not climb under the headline either
+    const F99 = [];
+    for (const lv of [1, 2, 3, 4, 5]) F99.push(await g.page.evaluate(FRAME, { L: lv, c: 99, sector: 'center', t: 7.5 }));
+    out.push(report(`CR-2 ${tag}: at 99% charge (LVL 1-5) nothing rises over the headline`, F99.every(x => x.raster === true && x.skyline >= x.textBottom - 2), JSON.stringify(F99.map(x => [x.stage, Math.round(x.skyline), x.textBottom]))));
+    // the next buildings are thin outlines: at most 3 (2 on a thumbnail), the Core tower an outline until LVL 6, solid from it
+    const all = [...F99, L[1], L[3]];
+    out.push(report(`CR-2 ${tag}: the next buildings are at most 3 outlines, the Core tower is an outline before LVL 6 and solid at LVL 6`, all.every(x => x.outl && x.outl.next <= 3 && x.outl.tower === 'outline') && L[6].outl && L[6].outl.tower === 'solid' && L[6].outl.next === 0 && L[1].outl.next === 3, JSON.stringify([...all.map(x => [x.stage, x.outl && x.outl.next, x.outl && x.outl.tower]), [6, L[6].outl && L[6].outl.next, L[6].outl && L[6].outl.tower]])));
+    // the waterfront is never drawn above its own resolution (device px per source px <= 1)
+    out.push(report(`CR-2 ${tag}: the waterfront (trees, bushes) is drawn at most 1:1 with its bitmap`, [...all, L[6]].every(x => x.outl && x.outl.sw <= 1.0001), JSON.stringify([...new Set([...all, L[6]].map(x => x.outl && +x.outl.sw.toFixed(3)))])));
+    if (h >= 667) out.push(report(`CR-2 ${tag}: three different cities -- lit share LVL 1 < LVL 3 < LVL 6`, L[1].lit < L[3].lit && L[3].lit < L[6].lit && new Set([L[1].url, L[3].url, L[6].url]).size === 3, JSON.stringify(rows.map(x => [x.lv, x.lit]))));
+    out.push(report(`CR-2 ${tag}: no runtime errors`, g.errors.length === 0, g.errors.slice(0, 2).join(' | ')));
     await g.browser.close();
   }
   return out;

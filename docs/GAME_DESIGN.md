@@ -839,8 +839,8 @@ Zasada: na każdym ekranie jedna oczywista akcja, widoczna bez przewijania
   miniaturę miasta przy każdym poziomie. **GG-CITY-RASTER-01:** Centrum
   jest malowaną panoramą z bitmap (niebo z mglistym miastem, nabrzeże z
   drzewkami i latarniami, 10 typów budynków składanych z dachu, pięter i
-  parteru, Wieża Rdzenia); kolejne budynki i wieża przed LVL 6 są
-  hologramami, budowany budynek rośnie piętro po piętrze pod dźwigiem,
+  parteru, Wieża Rdzenia); kolejne 3 budynki (i wieża przed LVL 6)
+  to tylko cienkie, przygaszone obrysy, budowany budynek rośnie piętro po piętrze pod dźwigiem,
   latarnie zapalają się na LVL 2. Etapy, liczba budynków i wysokości bez
   zmian; bez bitmap (zanim się wczytają) rysuje się miasto Canvas. Po LVL 6 Centrum się nie
   zmienia; dalsze poziomy budują Drugi brzeg (CITY-2, `drawShoreScene()`:
