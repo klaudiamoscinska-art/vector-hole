@@ -1,10 +1,11 @@
-// GG-CITY-RASTER-01 / -02: builds city-raster.js (the Core City Centrum's painted bitmaps, WebP as data: URLs) from three
+// GG-CITY-RASTER-01 / -02: builds city-raster.js (the Core City's painted bitmaps, WebP as data: URLs) from four
 // ChatGPT-generated packages -- all of them listed here, nothing else feeds the module:
 //   GLITCH_GULP_Core_City_Asset_Pack_v1       --pack   (background, Core tower, 10 building types x roof / floor / base)
 //   GLITCH_GULP_Nabrzeze_FINAL                --shore  (the waterfront strip, nabrzeze.png)
 //   GLITCH_GULP_Core_City_Paczka_B_FINAL      --stage  (the stage elements: crane, signs, monorail track + train, sky bridges, drone)
+//   GLITCH_GULP_Drugi_Brzeg_FINAL             --far    (Drugi brzeg: bridge, bridgehead gate, water, quay wall, square + fountain, Shore Tower)
 // Dev-only (needs the Playwright install the qa/ suites use); not shipped.
-//   node tools/build-city-raster.mjs --pack=<unpacked package dir> --shore=<nabrzeze.png> --stage=<unpacked Paczka B dir> [--out=<dir for the work files>] [--check]
+//   node tools/build-city-raster.mjs --pack=<unpacked package dir> --shore=<nabrzeze.png> --stage=<unpacked Paczka B dir> --far=<unpacked Drugi brzeg dir> [--out=<dir for the work files>] [--check]
 // What it does with the package (nothing is repainted; every step is a resample, an alpha clean-up or a crop):
 //  - background (layers/background.png, 1536x1024 RGB): kept at its native width, cropped under its flat band
 //    (BG_HORIZON = the row the game puts on the street line, + BG_KEEP rows); lossy WebP, no alpha.
@@ -26,6 +27,13 @@
 //    left/right (top/bottom) columns still match (the resample is periodic: seamStep, the step across the seam, stays within innerMaxStep); the mast also loses its faint cyan haze (alpha < mastClear). The scales are
 //    related: the mast is stored at the head's scale so its solid width equals the head's stub, and the meta carries the anchors
 //    the game needs (the stub, the apex, the jib's tip, the pillar's 3 slices).
+//  - Drugi brzeg (--far, 6 PNGs; GG-CITY-RASTER-02 round 2): the bridge, the gate, the square and the Shore Tower (RGBA) cropped to
+//    their alpha box and scaled to the most the game draws them at (FAR: bridge 512 px wide, gate 128, square 192, the tower at
+//    its own height -- never above the package's pixels), lossy WebP with alpha; the water and the quay wall (RGB, seamless
+//    sideways) resampled periodically (resampleTile) to the height the game draws at most (water 146 px = the package's, wall
+//    48 px), lossy without alpha (the seam step is measured after the encode: it stays within the tile's inner step). The meta
+//    carries the anchors: the bridge's deck (top / bottom row, the two ends) and its two pylon lamps, the gate's lamps, the
+//    square's fountain basin (centre, water line) and lamps, the tower's lantern -- all found in the pictures, logged.
 // --check re-decodes every data: URL of the written module and compares its size with the log.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -38,9 +46,10 @@ const arg = (n, d) => { const a = process.argv.find((x) => x.startsWith('--' + n
 const PACK = path.resolve(arg('pack', ''));
 const SHORE = path.resolve(arg('shore', ''));
 const STAGE = path.resolve(arg('stage', ''));
+const FAR = path.resolve(arg('far', ''));
 const OUT = path.resolve(arg('out', path.join(ROOT, 'qa', 'out', 'city-raster')));
 const CHECK = process.argv.includes('--check');
-if (!arg('pack', '') || !arg('shore', '') || !arg('stage', '')) { console.error('usage: node tools/build-city-raster.mjs --pack=DIR --shore=nabrzeze.png --stage=DIR [--out=DIR] [--check]'); process.exit(2); }
+if (!arg('pack', '') || !arg('shore', '') || !arg('stage', '') || !arg('far', '')) { console.error('usage: node tools/build-city-raster.mjs --pack=DIR --shore=nabrzeze.png --stage=DIR --far=DIR [--out=DIR] [--check]'); process.exit(2); }
 
 const TYPES = ['01_cyan_flat', '02_cyan_dome', '03_violet_step', '04_violet_slope', '05_pink_round', '06_pink_spire', '07_green_terrace', '08_green_dome', '09_gold_slope', '10_gold_dome'];
 const MODULE_W = 160;
@@ -54,6 +63,13 @@ const ST = { head: 380, signV: 180, signH: 220, trackH: 38, pillar: 64, train: 2
 const STAGE_FILES = ['dzwig-wysiegnik', 'dzwig-maszt', 'tor-kolejki', 'filar-toru', 'kolejka', 'kladka', 'dron', ...SIGN_COLORS.flatMap((c) => ['szyld-pionowy-' + c, 'szyld-poziomy-' + c])];
 for (const n of STAGE_FILES) if (!fs.existsSync(path.join(STAGE, n + '.png'))) throw new Error('missing stage ' + n + '.png');
 const spng = (n) => fs.readFileSync(path.join(STAGE, n + '.png')).toString('base64');
+// Drugi brzeg: stored sizes (px) -- the largest each is drawn at (a 2560 px desktop frame x DPR 2 draws the hub canvas ~2000
+// device px wide: the bridge spans a quarter of it, the gate ~5%, the square ~9%; the water at most ~170 device px tall, the wall ~40)
+const FAR_FILES = ['most', 'brama-przyczolka', 'woda', 'mur-nabrzeza', 'plac-fontanna', 'wieza-brzegu'];
+const FAR_KEYS = ['bridge', 'gate', 'water', 'wall', 'plaza', 'tower'];
+const FAR_W = { bridge: 512, gate: 128, plaza: 192 }, FAR_H = { water: 146, wall: 48 }, QF = { far: 0.82, water: 0.8, wall: 0.85 };
+for (const n of FAR_FILES) if (!fs.existsSync(path.join(FAR, n + '.png'))) throw new Error('missing far ' + n + '.png');
+const fpng = (n) => fs.readFileSync(path.join(FAR, n + '.png')).toString('base64');
 
 for (const t of TYPES) for (const m of ['roof', 'floor', 'base']) if (!fs.existsSync(path.join(PACK, 'modules', t, m + '.png'))) throw new Error('missing modules/' + t + '/' + m + '.png');
 const png = (rel) => fs.readFileSync(path.join(PACK, rel)).toString('base64');
@@ -374,15 +390,76 @@ meta.stage = { signV: {}, signH: {} };
   log.push({ part: 'stage train', size: [t.w, t.h], box: t.box, quality: Q.stage }, { part: 'stage drone', size: [dr.w, dr.h], box: dr.box, quality: Q.stage });
 }
 
+// ---- Drugi brzeg (GLITCH_GULP_Drugi_Brzeg_FINAL)
+const far = {};
+meta.far = {};
+{
+  // the pieces with alpha: cropped to the alpha box, scaled to the widest the game draws (never above the package), anchors in stored px
+  const piece = async (name, W, find) => page.evaluate(async ({ b64, W, q, find }) => {
+    const c = await load(b64), box = alphaBox(c, 6), k = Math.min(1, W / box[2]), w = Math.round(box[2] * k), h = Math.round(box[3] * k);
+    const o = resample(crop(c, box), w, h), d = o.getContext('2d').getImageData(0, 0, w, h).data, A = (x, y) => d[(y * w + x) * 4 + 3];
+    const lum = (x, y) => { const i = (y * w + x) * 4; return Math.max(d[i], d[i + 1], d[i + 2]); };
+    const warm = (x, y) => { const i = (y * w + x) * 4; return d[i + 3] > 200 && d[i] > 235 && d[i + 1] > 190 && d[i + 2] < 200 && d[i] - d[i + 2] > 50; };
+    // bright spots: the centroid of the pixels passing `test` in each x range of `ranges` (shares of the width) and y range [y0, y1)
+    const blobs = (test, ranges, y0, y1) => ranges.map(([a, b]) => { let sx = 0, sy = 0, n = 0; for (let y = Math.round(y0 * h); y < Math.round(y1 * h); y++) for (let x = Math.round(a * w); x < Math.round(b * w); x++) if (test(x, y)) { sx += x; sy += y; n++; } return n ? [Math.round(sx / n), Math.round(sy / n)] : null; });
+    const m = { w, h };
+    if (find === 'bridge') {
+      // the deck: the rows (in the lower 60%) at least 85% solid across; its ends: the first / last solid column of its middle row
+      const rows = []; for (let y = Math.round(h * 0.4); y < h; y++) { let n = 0; for (let x = 0; x < w; x++) if (A(x, y) > 128) n++; if (n >= 0.85 * w) rows.push(y); }
+      const top = rows[0], bot = rows[rows.length - 1], mid = Math.round((top + bot) / 2);
+      let l = 0, r = w - 1; while (l < w && A(l, mid) <= 128) l++; while (r > 0 && A(r, mid) <= 128) r--;
+      // the pylons' lamps: the topmost solid pixels of each half, their bright core under it
+      const pylon = (a, b) => { let y = 0; for (; y < h; y++) { let hit = -1; for (let x = Math.round(a * w); x < Math.round(b * w); x++) if (A(x, y) > 128) { hit = x; break; } if (hit >= 0) break; } const r0 = blobs((x, yy) => A(x, yy) > 200 && lum(x, yy) > 235, [[a, b]], y / h, Math.min(1, (y + h * 0.08) / h))[0]; return r0 || [Math.round((a + b) / 2 * w), y]; };
+      Object.assign(m, { deck: [top, bot + 1], span: [l, r + 1], pylons: [pylon(0, 0.5), pylon(0.5, 1)] });
+    } else if (find === 'gate') {
+      Object.assign(m, { lamps: blobs(warm, [[0, 0.5], [0.5, 1]], 0, 0.45) });
+    } else if (find === 'plaza') {
+      // the basin: its top rim's middle (the first solid row of the central fifth) and the water line under it (the first row
+      // below the rim at mid-width that is darker again -- the water's surface inside the bowl)
+      let rim = 0; for (; rim < h; rim++) { let hit = false; for (let x = Math.round(w * 0.4); x < Math.round(w * 0.6); x++) if (A(x, rim) > 200) { hit = true; break; } if (hit) break; }
+      let water = rim + 1; const cx = Math.round(w / 2); while (water < h * 0.7 && lum(cx, water) > 120) water++;
+      Object.assign(m, { bowl: [cx, water], rim, lamps: blobs(warm, [[0, 0.4], [0.6, 1]], 0, 0.5) });
+    } else if (find === 'tower') {
+      // the lantern: the brightest blob in the top 15%
+      Object.assign(m, { lantern: blobs((x, y) => A(x, y) > 200 && lum(x, y) > 245, [[0, 1]], 0, 0.15)[0] });
+    }
+    const pv = document.createElement('canvas'); pv.width = w; pv.height = h; const pg = pv.getContext('2d'); pg.fillStyle = '#0d2a40'; pg.fillRect(0, 0, w, h); pg.drawImage(o, 0, 0);
+    pg.fillStyle = '#ff0'; const dot = (p) => p && pg.fillRect(p[0] - 2, p[1] - 2, 4, 4);
+    (m.pylons || []).forEach(dot); (m.lamps || []).forEach(dot); dot(m.bowl); dot(m.lantern);
+    if (m.deck) { pg.fillStyle = 'rgba(255,0,0,0.7)'; pg.fillRect(m.span[0], m.deck[0], m.span[1] - m.span[0], 1); pg.fillRect(m.span[0], m.deck[1] - 1, m.span[1] - m.span[0], 1); }
+    return { b64: await encode(o, q), meta: m, box, k, preview: pngOf(pv) };
+  }, { b64: fpng(name), W, q: QF.far, find });
+  for (const [key, name, W] of [['bridge', 'most', FAR_W.bridge], ['gate', 'brama-przyczolka', FAR_W.gate], ['plaza', 'plac-fontanna', FAR_W.plaza], ['tower', 'wieza-brzegu', 4096]]) {
+    const r = await piece(name, W, key);
+    far[key] = r.b64; meta.far[key] = r.meta; previews['far-' + key + '.png'] = r.preview;
+    log.push({ part: 'far ' + key, size: [r.meta.w, r.meta.h], packageBox: r.box, scale: Math.round(r.k * 1000) / 1000, anchors: r.meta, quality: QF.far });
+  }
+  // the seamless strips: resampled periodically, lossy, no alpha; the seam checked on the decoded WebP
+  const strip = async (name, H, q) => page.evaluate(async ({ b64, H, q }) => {
+    const c = await load(b64), w = Math.round(c.width * H / c.height), o = resampleTile(c, w, H, 'x'), b = await encode(o, q);
+    const im = new Image(); im.src = 'data:image/webp;base64,' + b; await im.decode();
+    const t = document.createElement('canvas'); t.width = w; t.height = H; t.getContext('2d').drawImage(im, 0, 0);
+    const d = t.getContext('2d').getImageData(0, 0, w, H).data; let diff = 0, inner = 0, sum = 0;
+    for (let y = 0; y < H; y++) for (let k = 0; k < 3; k++) { diff = Math.max(diff, Math.abs(d[y * w * 4 + k] - d[(y * w + w - 1) * 4 + k])); for (let x = 0; x < w - 1; x++) { const s = Math.abs(d[(y * w + x) * 4 + k] - d[(y * w + x + 1) * 4 + k]); inner = Math.max(inner, s); sum += s; } }
+    return { b64: b, w, h: H, diff, inner, mean: Math.round(sum / (H * 3 * (w - 1)) * 10) / 10 };
+  }, { b64: fpng(name), H, q });
+  for (const [key, name, H, q] of [['water', 'woda', FAR_H.water, QF.water], ['wall', 'mur-nabrzeza', FAR_H.wall, QF.wall]]) {
+    const r = await strip(name, H, q);
+    far[key] = r.b64; meta.far[key] = { w: r.w, h: r.h };
+    log.push({ part: 'far ' + key + ' tile', size: [r.w, r.h], seamStep: r.diff, innerMaxStep: r.inner, innerMeanStep: r.mean, quality: q });
+  }
+}
+
 // ---- the module
 const url = (b64) => 'data:image/webp;base64,' + b64;
 const bytesOf = (b64) => Buffer.from(b64, 'base64');
 const lines = [
-  '// GG-CITY-RASTER-01 / -02: the Core City Centrum\'s painted bitmaps (background, waterfront, Core tower, 10 building types x',
-  '// roof / floor / base, the stage elements: crane, signs, monorail track + train, sky bridge, drone), WebP as data: URLs',
-  '// (release graph = JS/CSS only). Built by tools/build-city-raster.mjs from three packages generated in ChatGPT:',
-  '// GLITCH_GULP_Core_City_Asset_Pack_v1, GLITCH_GULP_Nabrzeze_FINAL, GLITCH_GULP_Core_City_Paczka_B_FINAL;',
-  '// drawn by drawCityRasterScene() in game.js.',
+  '// GG-CITY-RASTER-01 / -02: the Core City\'s painted bitmaps (background, waterfront, Core tower, 10 building types x',
+  '// roof / floor / base, the stage elements: crane, signs, monorail track + train, sky bridge, drone; Drugi brzeg: bridge,',
+  '// bridgehead gate, water, quay wall, square + fountain, Shore Tower), WebP as data: URLs (release graph = JS/CSS only).',
+  '// Built by tools/build-city-raster.mjs from four packages generated in ChatGPT: GLITCH_GULP_Core_City_Asset_Pack_v1,',
+  '// GLITCH_GULP_Nabrzeze_FINAL, GLITCH_GULP_Core_City_Paczka_B_FINAL, GLITCH_GULP_Drugi_Brzeg_FINAL;',
+  '// drawn by drawCityRasterScene() (the Centrum) and drawShoreRasterScene() (Drugi brzeg) in game.js.',
   'export const CITY_RASTER_META = ' + JSON.stringify(meta) + ';',
   'export const CITY_RASTER_DATA = {',
   `  bg: '${url(data.bg)}',`,
@@ -396,6 +473,9 @@ const lines = [
   `    train: '${url(stage.train)}', bridge: '${url(stage.bridge)}', drone: '${url(stage.drone)}',`,
   `    signV: { ${SIGN_COLORS.map((c) => `${c}: '${url(stage.signV[c])}'`).join(', ')} },`,
   `    signH: { ${SIGN_COLORS.map((c) => `${c}: '${url(stage.signH[c])}'`).join(', ')} }`,
+  '  },',
+  '  far: {',
+  ...FAR_KEYS.map((k, i) => `    ${k}: '${url(far[k])}'${i < FAR_KEYS.length - 1 ? ',' : ''}`),
   '  }',
   '};',
   ''
@@ -403,7 +483,7 @@ const lines = [
 const file = path.join(ROOT, 'city-raster.js');
 fs.writeFileSync(file, lines.join('\n'));
 const stageParts = [['crane', stage.crane], ['mast', stage.mast], ['track', stage.track], ['pillar', stage.pillar], ['train', stage.train], ['bridge', stage.bridge], ['drone', stage.drone], ...SIGN_COLORS.flatMap((c) => [['signV/' + c, stage.signV[c]], ['signH/' + c, stage.signH[c]]])].map(([n, b]) => ['stage/' + n, b]);
-const parts = [['bg', data.bg], ['waterfront', data.waterfront], ['tower', data.tower], ...TYPES.flatMap((t) => ['roof', 'floor', 'base'].map((m) => [t + '/' + m, data.mod[t.slice(0, 2)][m]])), ...stageParts];
+const parts = [['bg', data.bg], ['waterfront', data.waterfront], ['tower', data.tower], ...TYPES.flatMap((t) => ['roof', 'floor', 'base'].map((m) => [t + '/' + m, data.mod[t.slice(0, 2)][m]])), ...stageParts, ...FAR_KEYS.map((k) => ['far/' + k, far[k]])];
 const sums = parts.map(([n, b]) => ({ n, bytes: bytesOf(b).length, sha256: crypto.createHash('sha256').update(bytesOf(b)).digest('hex') }));
 for (const [n, b] of Object.entries(previews)) fs.writeFileSync(path.join(OUT, n), Buffer.from(b, 'base64'));
 if (CHECK) {
@@ -413,6 +493,7 @@ if (CHECK) {
   const MS = meta.stage;
   Object.assign(want, { 'stage/crane': [MS.crane.w, MS.crane.h], 'stage/mast': [MS.mast.w, MS.mast.h], 'stage/track': [MS.track.w, MS.track.h], 'stage/pillar': [MS.pillar.w, MS.pillar.h], 'stage/train': [MS.train.w, MS.train.h], 'stage/bridge': [MS.bridge.w, MS.bridge.h], 'stage/drone': [MS.drone.w, MS.drone.h] });
   for (const c of SIGN_COLORS) { want['stage/signV/' + c] = [MS.signV.w, MS.signV.h]; want['stage/signH/' + c] = [MS.signH.w, MS.signH.h]; }
+  for (const k of FAR_KEYS) want['far/' + k] = [meta.far[k].w, meta.far[k].h];
   const bad = got.filter(([n, w, h]) => want[n][0] !== w || want[n][1] !== h);
   console.log(bad.length ? 'CHECK FAIL ' + JSON.stringify(bad) : `CHECK PASS: ${got.length} bitmaps decode at their logged sizes`);
   if (bad.length) process.exitCode = 1;
