@@ -1,6 +1,10 @@
-// GG-CITY-RASTER-01: builds city-raster.js (the Core City Centrum's painted bitmaps, WebP as data: URLs) from the
-// GLITCH_GULP_Core_City_Asset_Pack_v1 package. Dev-only (needs the Playwright install the qa/ suites use); not shipped.
-//   node tools/build-city-raster.mjs --pack=<unpacked package dir> --shore=<nabrzeze.png> [--out=<dir for the work files>] [--check]
+// GG-CITY-RASTER-01 / -02: builds city-raster.js (the Core City Centrum's painted bitmaps, WebP as data: URLs) from three
+// ChatGPT-generated packages -- all of them listed here, nothing else feeds the module:
+//   GLITCH_GULP_Core_City_Asset_Pack_v1       --pack   (background, Core tower, 10 building types x roof / floor / base)
+//   GLITCH_GULP_Nabrzeze_FINAL                --shore  (the waterfront strip, nabrzeze.png)
+//   GLITCH_GULP_Core_City_Paczka_B_FINAL      --stage  (the stage elements: crane, signs, monorail track + train, sky bridges, drone)
+// Dev-only (needs the Playwright install the qa/ suites use); not shipped.
+//   node tools/build-city-raster.mjs --pack=<unpacked package dir> --shore=<nabrzeze.png> --stage=<unpacked Paczka B dir> [--out=<dir for the work files>] [--check]
 // What it does with the package (nothing is repainted; every step is a resample, an alpha clean-up or a crop):
 //  - background (layers/background.png, 1536x1024 RGB): kept at its native width, cropped under its flat band
 //    (BG_HORIZON = the row the game puts on the street line, + BG_KEEP rows); lossy WebP, no alpha.
@@ -16,6 +20,12 @@
 //  - Core tower (layers/core_tower.png): the same fade on its dark halo (TOWER_FALLOFF), cropped to what is left.
 //  - building modules (modules/<type>/{roof,floor,base}.png): each scaled to MODULE_W px wide (the widest a slot is
 //    drawn: a 2560 px desktop frame x DPR 2), heights in proportion; a set keeps one scale.
+//  - stage elements (--stage, 17 RGBA PNGs; GG-CITY-RASTER-02): each cropped to its alpha box and scaled to the most the game
+//    draws it at (crane head 380 px wide, signs 180 px tall / 220 px wide, drone 96 px wide, ... -- about what a 2560 px
+//    desktop frame x DPR 2 / a DPR 3 phone shows, never more). The tiles (crane mast, monorail girder, sky bridge) are stored lossless so their
+//    left/right (top/bottom) columns still match (the resample is periodic: seamStep, the step across the seam, stays within innerMaxStep); the mast also loses its faint cyan haze (alpha < mastClear). The scales are
+//    related: the mast is stored at the head's scale so its solid width equals the head's stub, and the meta carries the anchors
+//    the game needs (the stub, the apex, the jib's tip, the pillar's 3 slices).
 // --check re-decodes every data: URL of the written module and compares its size with the log.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,16 +37,23 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const arg = (n, d) => { const a = process.argv.find((x) => x.startsWith('--' + n + '=')); return a ? a.slice(n.length + 3) : d; };
 const PACK = path.resolve(arg('pack', ''));
 const SHORE = path.resolve(arg('shore', ''));
+const STAGE = path.resolve(arg('stage', ''));
 const OUT = path.resolve(arg('out', path.join(ROOT, 'qa', 'out', 'city-raster')));
 const CHECK = process.argv.includes('--check');
-if (!arg('pack', '') || !arg('shore', '')) { console.error('usage: node tools/build-city-raster.mjs --pack=DIR --shore=nabrzeze.png [--out=DIR] [--check]'); process.exit(2); }
+if (!arg('pack', '') || !arg('shore', '') || !arg('stage', '')) { console.error('usage: node tools/build-city-raster.mjs --pack=DIR --shore=nabrzeze.png --stage=DIR [--out=DIR] [--check]'); process.exit(2); }
 
 const TYPES = ['01_cyan_flat', '02_cyan_dome', '03_violet_step', '04_violet_slope', '05_pink_round', '06_pink_spire', '07_green_terrace', '08_green_dome', '09_gold_slope', '10_gold_dome'];
 const MODULE_W = 160;
 const BG_HORIZON = 870, BG_KEEP = 40;
 const HAZE_LOW = 110, HAZE_HIGH = 235, FRINGE = 3, SPECK = 80, HOLE_ABOVE = 60, HOLE_MAX = 6000, HOLE_CHAN = 3, CLEAR = 24, EDGE = 3, PEEL = 3, PEEL_R = 5, TOWER_FALLOFF = 16;
 const STREET = [7, 21, 36]; // #071524, the pavement's backing (between --nc-bg and the old street strip)
-const Q = { bg: 0.8, wf: 0.85, tower: 0.88, module: 0.88 };
+const Q = { bg: 0.8, wf: 0.85, tower: 0.88, module: 0.88, stage: 0.82, tile: 1 }; // (tile 1 = lossless: the seamless tiles keep matching edges)
+// Paczka B: stored sizes (px) -- the largest each is drawn at (2560 px desktop x DPR 2, DPR 3 phone)
+const SIGN_COLORS = ['cyan', 'fiolet', 'roz', 'ziel', 'zloto']; // = CITY_PALETTE order in game.js
+const ST = { head: 380, signV: 180, signH: 220, trackH: 38, pillar: 64, train: 220, bridgeH: 36, drone: 96, mastClear: 30 };
+const STAGE_FILES = ['dzwig-wysiegnik', 'dzwig-maszt', 'tor-kolejki', 'filar-toru', 'kolejka', 'kladka', 'dron', ...SIGN_COLORS.flatMap((c) => ['szyld-pionowy-' + c, 'szyld-poziomy-' + c])];
+for (const n of STAGE_FILES) if (!fs.existsSync(path.join(STAGE, n + '.png'))) throw new Error('missing stage ' + n + '.png');
+const spng = (n) => fs.readFileSync(path.join(STAGE, n + '.png')).toString('base64');
 
 for (const t of TYPES) for (const m of ['roof', 'floor', 'base']) if (!fs.existsSync(path.join(PACK, 'modules', t, m + '.png'))) throw new Error('missing modules/' + t + '/' + m + '.png');
 const png = (rel) => fs.readFileSync(path.join(PACK, rel)).toString('base64');
@@ -57,6 +74,14 @@ await page.evaluate(() => {
     const buf = new Uint8Array(await blob.arrayBuffer()); let s = '';
     for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
     return btoa(s);
+  };
+  // a seamless tile resampled so that it stays seamless: three copies side by side (axis 'x') or on top of each other ('y'), the
+  // middle one kept after the resample (the neighbours feed its edges)
+  window.resampleTile = (src, w, h, axis) => {
+    const t = document.createElement('canvas'), x = axis === 'x'; t.width = x ? src.width * 3 : src.width; t.height = x ? src.height : src.height * 3;
+    const g = t.getContext('2d'); for (let i = 0; i < 3; i++) g.drawImage(src, x ? i * src.width : 0, x ? 0 : i * src.height);
+    const r = resample(t, x ? w * 3 : w, x ? h : h * 3), o = document.createElement('canvas'); o.width = w; o.height = h;
+    o.getContext('2d').drawImage(r, x ? -w : 0, x ? 0 : -h); return o;
   };
   window.pngOf = (c) => c.toDataURL('image/png').split(',')[1];
   // Alpha kept only near the solid art: distance (chamfer 3-4, in px) to a pixel with alpha >= 240,
@@ -274,13 +299,90 @@ for (const t of TYPES) {
   log.push({ part: 'module ' + t, size: [MODULE_W, r.roof.h + r.floor.h + r.base.h], heights: [r.roof.h, r.floor.h, r.base.h], package: [r.roof.src, r.floor.src, r.base.src], quality: Q.module });
 }
 
+// ---- stage elements (Paczka B)
+const stage = { signV: {}, signH: {} };
+meta.stage = { signV: {}, signH: {} };
+{
+  // crane head: box = alpha > 6; anchors measured on the alpha > 128 art (stub = the foot the mast enters, apex = the top ball, jib tip)
+  const r = await page.evaluate(async ({ b64, W, q }) => {
+    const c = await load(b64), CW = c.width, CH = c.height, d = c.getContext('2d').getImageData(0, 0, CW, CH).data, a = (x, y) => d[(y * CW + x) * 4 + 3];
+    const box = alphaBox(c, 6), [bx, by, bw, bh] = box;
+    let top = -1, bot = -1; for (let y = 0; y < CH && top < 0; y++) for (let x = 0; x < CW; x++) if (a(x, y) > 128) { top = y; break; }
+    for (let y = CH - 1; y >= 0 && bot < 0; y--) for (let x = 0; x < CW; x++) if (a(x, y) > 128) { bot = y; break; }
+    const span = (y) => { let x0 = -1, x1 = -1; for (let x = 0; x < CW; x++) if (a(x, y) > 128) { if (x0 < 0) x0 = x; x1 = x; } return [x0, x1]; };
+    const stub = span(bot - 1), apex = span(top + 3);
+    let tipX = 0, tipBot = 0; for (let y = 0; y < CH; y++) for (let x = Math.round(bx + bw * 0.8); x < CW; x++) if (a(x, y) > 128) { tipX = Math.max(tipX, x); tipBot = Math.max(tipBot, y); }
+    const k = W / bw, h = Math.round(bh * k), o = resample(crop(c, box), W, h);
+    return { b64: await encode(o, q), w: W, h, k, box, meta: { w: W, h, stubX: ((stub[0] + stub[1]) / 2 - bx) / bw, stubW: (stub[1] - stub[0] + 1) / bw, stubBot: (bot + 1 - by) / bh, apexX: ((apex[0] + apex[1]) / 2 - bx) / bw, apexY: (top - by) / bh, tipX: (tipX + 1 - bx) / bw, jibBot: (tipBot + 1 - by) / bh }, stubSrc: stub[1] - stub[0] + 1 };
+  }, { b64: spng('dzwig-wysiegnik'), W: ST.head, q: Q.stage });
+  stage.crane = r.b64; meta.stage.crane = r.meta;
+  log.push({ part: 'stage crane head', size: [r.w, r.h], box: r.box, anchors: r.meta, quality: Q.stage });
+  // mast: seamless top/bottom; stored at the head's scale so its solid width = the head's stub
+  const m = await page.evaluate(async ({ b64, stubSrc, hk, clear, q }) => {
+    const c = await load(b64), CW = c.width, CH = c.height, g = c.getContext('2d'), id = g.getImageData(0, 0, CW, CH), d = id.data;
+    // the faint haze inside the lattice (alpha < clear) goes; the solid width is measured on the top row
+    for (let i = 3; i < d.length; i += 4) if (d[i] < clear) d[i] = 0;
+    g.putImageData(id, 0, 0);
+    let x0 = -1, x1 = -1; for (let x = 0; x < CW; x++) if (d[x * 4 + 3] > 128) { if (x0 < 0) x0 = x; x1 = x; }
+    const solid = x1 - x0 + 1, box = alphaBox(c, 6), km = stubSrc * hk / solid;
+    const cc = crop(c, [box[0], 0, box[2], CH]), w = Math.round(box[2] * km), h = Math.round(CH * km), o = resampleTile(cc, w, h, 'y');
+    const od = o.getContext('2d').getImageData(0, 0, w, h).data; let diff = 0, inner = 0; for (let x = 0; x < w; x++) for (let k = 0; k < 4; k++) { diff = Math.max(diff, Math.abs(od[x * 4 + k] - od[((h - 1) * w + x) * 4 + k])); for (let y = 0; y < h - 1; y++) inner = Math.max(inner, Math.abs(od[(y * w + x) * 4 + k] - od[((y + 1) * w + x) * 4 + k])); }
+    return { b64: await encode(o, q), w, h, solid: solid * km, diff, inner };
+  }, { b64: spng('dzwig-maszt'), stubSrc: r.stubSrc, hk: r.k, clear: ST.mastClear, q: Q.tile });
+  stage.mast = m.b64; meta.stage.mast = { w: m.w, h: m.h };
+  log.push({ part: 'stage crane mast', size: [m.w, m.h], solidWidth: Math.round(m.solid * 10) / 10, seamStep: m.diff, innerMaxStep: m.inner, quality: Q.tile });
+}
+{
+  // signs: one common box per orientation (the five colors differ by a few px), then one scale
+  const bundle = async (kind, H, W) => {
+    const names = SIGN_COLORS.map((c) => 'szyld-' + kind + '-' + c);
+    return page.evaluate(async ({ list, H, W, q }) => {
+      const cs = []; for (const [n, b64] of list) cs.push([n, await load(b64)]);
+      let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1; for (const [, c] of cs) { const b = alphaBox(c, 6); x0 = Math.min(x0, b[0]); y0 = Math.min(y0, b[1]); x1 = Math.max(x1, b[0] + b[2]); y1 = Math.max(y1, b[1] + b[3]); }
+      const box = [x0, y0, x1 - x0, y1 - y0], k = H ? H / box[3] : W / box[2], w = Math.round(box[2] * k), h = Math.round(box[3] * k), out = [];
+      for (const [n, c] of cs) out.push(await encode(resample(crop(c, box), w, h), q));
+      return { out, w, h, box };
+    }, { list: names.map((n) => [n, spng(n)]), H, W, q: Q.stage });
+  };
+  const v = await bundle('pionowy', ST.signV, 0), hz = await bundle('poziomy', 0, ST.signH);
+  SIGN_COLORS.forEach((c, i) => { stage.signV[c] = v.out[i]; stage.signH[c] = hz.out[i]; });
+  meta.stage.signV = { w: v.w, h: v.h }; meta.stage.signH = { w: hz.w, h: hz.h };
+  log.push({ part: 'stage signs vertical x5', size: [v.w, v.h], box: v.box, quality: Q.stage }, { part: 'stage signs horizontal x5', size: [hz.w, hz.h], box: hz.box, quality: Q.stage });
+}
+{
+  // seamless horizontal tiles (monorail girder, sky bridge): cropped to the alpha rows, stored lossless
+  const tile = async (name, H) => page.evaluate(async ({ b64, H, q }) => {
+    const c = await load(b64), box = alphaBox(c, 6), CW = c.width, cr = crop(c, [0, box[1], CW, box[3]]), h = H, w = Math.round(CW * H / box[3]), o = resampleTile(cr, w, h, 'x');
+    const d = o.getContext('2d').getImageData(0, 0, w, h).data; let diff = 0, inner = 0; for (let y = 0; y < h; y++) for (let k = 0; k < 4; k++) { diff = Math.max(diff, Math.abs(d[y * w * 4 + k] - d[(y * w + w - 1) * 4 + k])); for (let x = 0; x < w - 1; x++) inner = Math.max(inner, Math.abs(d[(y * w + x) * 4 + k] - d[(y * w + x + 1) * 4 + k])); }
+    return { b64: await encode(o, q), w, h, diff, inner, box };
+  }, { b64: spng(name), H, q: Q.tile });
+  const tr = await tile('tor-kolejki', ST.trackH), br = await tile('kladka', ST.bridgeH);
+  stage.track = tr.b64; meta.stage.track = { w: tr.w, h: tr.h }; stage.bridge = br.b64; meta.stage.bridge = { w: br.w, h: br.h };
+  log.push({ part: 'stage track tile', size: [tr.w, tr.h], seamStep: tr.diff, innerMaxStep: tr.inner, quality: Q.tile }, { part: 'stage bridge tile', size: [br.w, br.h], seamStep: br.diff, innerMaxStep: br.inner, quality: Q.tile });
+}
+{
+  // pillar: 3 slices (head + neck / trunk band / foot), rows in the stored picture; the trunk band stretches in the game
+  const p = await page.evaluate(async ({ b64, W, q, cut }) => {
+    const c = await load(b64), box = alphaBox(c, 6), k = W / box[2], h = Math.round(box[3] * k), o = resample(crop(c, box), W, h), r = (y) => Math.round((y - box[1]) * k);
+    return { b64: await encode(o, q), w: W, h, headEnd: r(cut[0]), footStart: r(cut[1]), box };
+  }, { b64: spng('filar-toru'), W: ST.pillar, q: Q.stage, cut: [330, 470] });
+  stage.pillar = p.b64; meta.stage.pillar = { w: p.w, h: p.h, head: p.headEnd, foot: p.footStart };
+  log.push({ part: 'stage pillar', size: [p.w, p.h], slices: { headEnd: p.headEnd, footStart: p.footStart }, box: p.box, quality: Q.stage });
+  const one = async (name, W) => page.evaluate(async ({ b64, W, q }) => { const c = await load(b64), box = alphaBox(c, 6), h = Math.round(box[3] * W / box[2]); return { b64: await encode(resample(crop(c, box), W, h), q), w: W, h, box }; }, { b64: spng(name), W, q: Q.stage });
+  const t = await one('kolejka', ST.train), dr = await one('dron', ST.drone);
+  stage.train = t.b64; meta.stage.train = { w: t.w, h: t.h }; stage.drone = dr.b64; meta.stage.drone = { w: dr.w, h: dr.h };
+  log.push({ part: 'stage train', size: [t.w, t.h], box: t.box, quality: Q.stage }, { part: 'stage drone', size: [dr.w, dr.h], box: dr.box, quality: Q.stage });
+}
+
 // ---- the module
 const url = (b64) => 'data:image/webp;base64,' + b64;
 const bytesOf = (b64) => Buffer.from(b64, 'base64');
 const lines = [
-  '// GG-CITY-RASTER-01: the Core City Centrum\'s painted bitmaps (background, waterfront, Core tower, 10 building types x',
-  '// roof / floor / base), WebP as data: URLs (release graph = JS/CSS only). Built by tools/build-city-raster.mjs from',
-  '// GLITCH_GULP_Core_City_Asset_Pack_v1 (generated in ChatGPT); drawn by drawCityRasterScene() in game.js.',
+  '// GG-CITY-RASTER-01 / -02: the Core City Centrum\'s painted bitmaps (background, waterfront, Core tower, 10 building types x',
+  '// roof / floor / base, the stage elements: crane, signs, monorail track + train, sky bridge, drone), WebP as data: URLs',
+  '// (release graph = JS/CSS only). Built by tools/build-city-raster.mjs from three packages generated in ChatGPT:',
+  '// GLITCH_GULP_Core_City_Asset_Pack_v1, GLITCH_GULP_Nabrzeze_FINAL, GLITCH_GULP_Core_City_Paczka_B_FINAL;',
+  '// drawn by drawCityRasterScene() in game.js.',
   'export const CITY_RASTER_META = ' + JSON.stringify(meta) + ';',
   'export const CITY_RASTER_DATA = {',
   `  bg: '${url(data.bg)}',`,
@@ -288,19 +390,29 @@ const lines = [
   `  tower: '${url(data.tower)}',`,
   '  mod: {',
   ...TYPES.map((t, i) => { const id = t.slice(0, 2), m = data.mod[id]; return `    '${id}': { roof: '${url(m.roof)}', floor: '${url(m.floor)}', base: '${url(m.base)}' }${i < TYPES.length - 1 ? ',' : ''}`; }),
+  '  },',
+  '  stage: {',
+  `    crane: '${url(stage.crane)}', mast: '${url(stage.mast)}', track: '${url(stage.track)}', pillar: '${url(stage.pillar)}',`,
+  `    train: '${url(stage.train)}', bridge: '${url(stage.bridge)}', drone: '${url(stage.drone)}',`,
+  `    signV: { ${SIGN_COLORS.map((c) => `${c}: '${url(stage.signV[c])}'`).join(', ')} },`,
+  `    signH: { ${SIGN_COLORS.map((c) => `${c}: '${url(stage.signH[c])}'`).join(', ')} }`,
   '  }',
   '};',
   ''
 ];
 const file = path.join(ROOT, 'city-raster.js');
 fs.writeFileSync(file, lines.join('\n'));
-const parts = [['bg', data.bg], ['waterfront', data.waterfront], ['tower', data.tower], ...TYPES.flatMap((t) => ['roof', 'floor', 'base'].map((m) => [t + '/' + m, data.mod[t.slice(0, 2)][m]]))];
+const stageParts = [['crane', stage.crane], ['mast', stage.mast], ['track', stage.track], ['pillar', stage.pillar], ['train', stage.train], ['bridge', stage.bridge], ['drone', stage.drone], ...SIGN_COLORS.flatMap((c) => [['signV/' + c, stage.signV[c]], ['signH/' + c, stage.signH[c]]])].map(([n, b]) => ['stage/' + n, b]);
+const parts = [['bg', data.bg], ['waterfront', data.waterfront], ['tower', data.tower], ...TYPES.flatMap((t) => ['roof', 'floor', 'base'].map((m) => [t + '/' + m, data.mod[t.slice(0, 2)][m]])), ...stageParts];
 const sums = parts.map(([n, b]) => ({ n, bytes: bytesOf(b).length, sha256: crypto.createHash('sha256').update(bytesOf(b)).digest('hex') }));
 for (const [n, b] of Object.entries(previews)) fs.writeFileSync(path.join(OUT, n), Buffer.from(b, 'base64'));
 if (CHECK) {
   const got = await page.evaluate(async (list) => { const out = []; for (const [n, b] of list) { const img = new Image(); img.src = 'data:image/webp;base64,' + b; await img.decode(); out.push([n, img.naturalWidth, img.naturalHeight]); } return out; }, parts);
   const want = { bg: [meta.bg.w, meta.bg.h], waterfront: [meta.waterfront.w, meta.waterfront.h], tower: [meta.tower.w, meta.tower.h] };
   for (const t of TYPES) for (const m of ['roof', 'floor', 'base']) want[t + '/' + m] = [MODULE_W, meta.mod[t.slice(0, 2)][m]];
+  const MS = meta.stage;
+  Object.assign(want, { 'stage/crane': [MS.crane.w, MS.crane.h], 'stage/mast': [MS.mast.w, MS.mast.h], 'stage/track': [MS.track.w, MS.track.h], 'stage/pillar': [MS.pillar.w, MS.pillar.h], 'stage/train': [MS.train.w, MS.train.h], 'stage/bridge': [MS.bridge.w, MS.bridge.h], 'stage/drone': [MS.drone.w, MS.drone.h] });
+  for (const c of SIGN_COLORS) { want['stage/signV/' + c] = [MS.signV.w, MS.signV.h]; want['stage/signH/' + c] = [MS.signH.w, MS.signH.h]; }
   const bad = got.filter(([n, w, h]) => want[n][0] !== w || want[n][1] !== h);
   console.log(bad.length ? 'CHECK FAIL ' + JSON.stringify(bad) : `CHECK PASS: ${got.length} bitmaps decode at their logged sizes`);
   if (bad.length) process.exitCode = 1;
