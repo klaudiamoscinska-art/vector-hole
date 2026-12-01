@@ -8766,7 +8766,7 @@ const CITY_RASTER_TOWER_MAX_W = 0.3;
 /** The bitmaps: decoded once, lazily (the first Centrum frame asks); 'failed'
  *  (no WebP, a decode error) keeps the Canvas city for the session. */
 const CITY_RASTER = {
-  status: 'idle', img: null, readyAt: 0, cache: null, scratch: null, ghosts: null, stamps: new Map(),
+  status: 'idle', img: null, readyAt: 0, cache: null, scratch: null, silhouettes: null, stamps: new Map(),
   start() {
     if (this.status !== 'idle') return;
     this.status = 'loading';
@@ -8840,8 +8840,8 @@ function cityRasterGeom(w, h, progress, opts, D = 1) {
   // The buildings, back to front by height (as the Canvas city).
   const built = CITY_STARTER_COUNT + progress * (CITY_SLOT_COUNT - CITY_STARTER_COUNT);
   const fb = Math.floor(built), frac = built - fb;
-  // the next buildings outlined: the 3 after the one rising (2 on a thumbnail)
-  const ghostN = mini ? 2 : 3;
+  // the next buildings as far, misty silhouettes: the 2 after the one rising (1 on a thumbnail)
+  const ghostN = mini ? 1 : 2;
   const list = [];
   slots.slice().sort((a, b) => b.h - a.h).forEach(s => {
     const state = s.buildRank < fb ? 'built' : (s.buildRank === fb ? 'building' : 'ghost');
@@ -8866,7 +8866,7 @@ function cityRasterGeom(w, h, progress, opts, D = 1) {
     }
     list.push(b);
   });
-  return { w, h, sw, ground, skyTop, pad, skyH: ground - skyTop, tiles, tileW, lamps, tower, list, fb, ghostN, mini, thick: Math.max(1, Math.round(1.25 * D)) };
+  return { w, h, sw, ground, skyTop, pad, skyH: ground - skyTop, tiles, tileW, lamps, tower, list, fb, ghostN, mini };
 }
 
 /** A building's segment edges in device px: [street, base top, floor tops..., roof top]. */
@@ -8903,77 +8903,65 @@ function cityRasterGrow(m, w, h, r) {
   return out;
 }
 
-/** The thin glowing outline of a picture's silhouette (the next buildings, the tower before LVL 6) -- no fill,
- *  no scan lines. The silhouette is the solid part of the picture (alpha > 90%, and at least `minLum` bright: the
- *  tower's painted night haze is opaque), closed over small gaps and filled; the line is `thick` device px
- *  (1.25 css px) inside its edge, with a faint 1 px glow outside it. Made once per picture, size and
- *  thickness (`key`), kept in CITY_RASTER.ghosts; drawn at `alpha` in `col`.
- *  `band` = [y0, y1] (picture px, optional): the silhouette becomes its smoothed left/right edge per row, and the
- *  rows of the band (the Core tower's ring) take the straight line between the edges just above and below it --
- *  a smooth, slim outline of the solid body without the ring's lumps. */
-function cityRasterGhost(g, key, paint, x, y, w, h, col, alpha, minLum = 0, thick = 1, closeR = 1, band = null) {
+/** The solid body of the Core tower as a mask (1 = body) over `d` (RGBA of a w x h picture): the pixels at least
+ *  `minLum` bright (the picture's own night haze is opaque, so alpha cannot tell it from the body), closed over
+ *  small gaps, then reduced to the smoothed left / right edge of every row, with the rows of `band` = [y0, y1] (the
+ *  ring round the spire) bridged by the straight line between the edges above and below -- a slim, smooth shape. */
+function cityRasterTowerMask(d, w, h, minLum, closeR, band) {
+  const n = w * h, inv = (a) => { const o = new Uint8Array(n); for (let i = 0; i < n; i++) o[i] = a[i] ? 0 : 1; return o; };
+  let m = new Uint8Array(n);
+  for (let i = 0; i < n; i++) m[i] = d[i * 4 + 3] > 230 && Math.max(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]) >= minLum ? 1 : 0;
+  m = inv(cityRasterGrow(inv(cityRasterGrow(m, w, h, closeR)), w, h, closeR));
+  const L = new Float32Array(h).fill(-1), R = new Float32Array(h).fill(-1);
+  for (let y = 0; y < h; y++) {
+    let a = -1, z = -1;
+    for (let x = 0; x < w; x++) if (m[y * w + x]) { if (a < 0) a = x; z = x; }
+    if (a >= 0 && z - a >= 2) { L[y] = a; R[y] = z; }
+  }
+  const b0 = Math.round(band[0]), b1 = Math.round(band[1]);
+  let u = b0 - 1, v = b1 + 1;
+  while (u > 0 && L[u] < 0) u--;
+  while (v < h - 1 && L[v] < 0) v++;
+  if (u >= 0 && v < h && L[u] >= 0 && L[v] >= 0) for (let y = u + 1; y < v; y++) { const k = (y - u) / (v - u); L[y] = L[u] + (L[v] - L[u]) * k; R[y] = R[u] + (R[v] - R[u]) * k; }
+  const win = Math.max(2, Math.round(h * 0.012)), out = new Uint8Array(n);
+  for (let y = 0; y < h; y++) {
+    if (L[y] < 0) continue;
+    let sl = 0, sr = 0, c = 0;
+    for (let k = Math.max(0, y - win); k <= Math.min(h - 1, y + win); k++) if (L[k] >= 0) { sl += L[k]; sr += R[k]; c++; }
+    for (let x = Math.round(sl / c); x <= Math.round(sr / c); x++) out[y * w + x] = 1;
+  }
+  return out;
+}
+
+/** The fog the not yet built things stand in: the far city's color, #081C2B. */
+const CITY_RASTER_FOG = '8, 28, 43';
+
+/** A far, misty silhouette of a picture (the next buildings, the Core tower before LVL 6): the picture's own
+ *  shape (its alpha -- or, with `body` = { minLum, closeR, band }, the tower's solid body, see
+ *  cityRasterTowerMask()) in the fog's color with 12% of the picture left in it (a faint cool edge, a few
+ *  windows) -- no line, no glow -- drawn at `alpha`. Made once per picture and size (`key`) and kept in
+ *  CITY_RASTER.silhouettes. */
+function cityRasterSilhouette(g, key, paint, x, y, w, h, alpha, body = null) {
   if (w < 1 || h < 1 || !(alpha > 0)) return;
-  const ghosts = CITY_RASTER.ghosts || (CITY_RASTER.ghosts = new Map());
-  const k = key + '|' + w + 'x' + h + '|' + thick;
-  let gc = ghosts.get(k);
-  const pad = thick + 2; // room for the line and the glow outside the picture's own box
-  if (!gc) {
-    const W = w + 2 * pad, H = h + 2 * pad;
-    gc = document.createElement('canvas'); gc.width = W; gc.height = H;
-    const tg = gc.getContext('2d', { willReadFrequently: true });
-    tg.translate(pad, pad);
+  const cache = CITY_RASTER.silhouettes || (CITY_RASTER.silhouettes = new Map());
+  const k = key + '|' + w + 'x' + h;
+  let sc = cache.get(k);
+  if (!sc) {
+    sc = document.createElement('canvas'); sc.width = w; sc.height = h;
+    const tg = sc.getContext('2d', body ? { willReadFrequently: true } : undefined);
     paint(tg);
-    tg.setTransform(1, 0, 0, 1, 0, 0);
-    const id = tg.getImageData(0, 0, W, H), d = id.data, [r, gr, b] = hexToRgb(col), n = W * H;
-    let m = new Uint8Array(n);
-    for (let i = 0; i < n; i++) m[i] = d[i * 4 + 3] > 230 && Math.max(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]) >= minLum ? 1 : 0;
-    // close small gaps (grow, then shrink: the shrink is a grow of the inverse), then fill what the outside cannot reach
-    const inv = (a) => { const o = new Uint8Array(n); for (let i = 0; i < n; i++) o[i] = a[i] ? 0 : 1; return o; };
-    m = inv(cityRasterGrow(inv(cityRasterGrow(m, W, H, closeR)), W, H, closeR));
-    if (band) {
-      // per-row edges, the band bridged, then smoothed over a few rows (the picture's pixel noise must not show in the line)
-      const L = new Float32Array(H).fill(-1), R = new Float32Array(H).fill(-1);
-      for (let yy = 0; yy < H; yy++) {
-        let a = -1, z = -1;
-        for (let xx = 0; xx < W; xx++) if (m[yy * W + xx]) { if (a < 0) a = xx; z = xx; }
-        if (a >= 0 && z - a >= 2) { L[yy] = a; R[yy] = z; }
-      }
-      const b0 = Math.round(band[0]) + pad, b1 = Math.round(band[1]) + pad;
-      let u = b0 - 1, v = b1 + 1;
-      while (u > 0 && L[u] < 0) u--;
-      while (v < H - 1 && L[v] < 0) v++;
-      if (u >= 0 && v < H && L[u] >= 0 && L[v] >= 0) for (let yy = u + 1; yy < v; yy++) { const k = (yy - u) / (v - u); L[yy] = L[u] + (L[v] - L[u]) * k; R[yy] = R[u] + (R[v] - R[u]) * k; }
-      const win = Math.max(2, Math.round(h * 0.012)), L2 = new Float32Array(H).fill(-1), R2 = new Float32Array(H).fill(-1);
-      for (let yy = 0; yy < H; yy++) {
-        if (L[yy] < 0) continue;
-        let sl = 0, sr = 0, c = 0;
-        for (let k = Math.max(0, yy - win); k <= Math.min(H - 1, yy + win); k++) if (L[k] >= 0) { sl += L[k]; sr += R[k]; c++; }
-        L2[yy] = sl / c; R2[yy] = sr / c;
-      }
-      m.fill(0);
-      for (let yy = 0; yy < H; yy++) if (L2[yy] >= 0) for (let xx = Math.round(L2[yy]); xx <= Math.round(R2[yy]); xx++) m[yy * W + xx] = 1;
+    if (body) {
+      const id = tg.getImageData(0, 0, w, h), d = id.data, m = cityRasterTowerMask(d, w, h, body.minLum, body.closeR, body.band);
+      for (let i = 0; i < w * h; i++) d[i * 4 + 3] = m[i] ? 255 : 0;
+      tg.putImageData(id, 0, 0);
     }
-    const out = new Uint8Array(n), stack = [];
-    const seed = (i) => { if (!m[i] && !out[i]) { out[i] = 1; stack.push(i); } };
-    for (let x = 0; x < W; x++) { seed(x); seed((H - 1) * W + x); }
-    for (let yy = 0; yy < H; yy++) { seed(yy * W); seed(yy * W + W - 1); }
-    while (stack.length) {
-      const i = stack.pop(), xx = i % W;
-      if (xx > 0) seed(i - 1); if (xx < W - 1) seed(i + 1); if (i >= W) seed(i - W); if (i < n - W) seed(i + W);
-    }
-    for (let i = 0; i < n; i++) m[i] = out[i] ? 0 : 1;
-    // the line: inside the edge, `thick` px (the picture's own edge is not a line: outside the picture counts as inside)
-    const inner = inv(cityRasterGrow(inv(m), W, H, thick)), halo = cityRasterGrow(m, W, H, thick + 1);
-    for (let i = 0; i < n; i++) {
-      d[i * 4] = r; d[i * 4 + 1] = gr; d[i * 4 + 2] = b;
-      d[i * 4 + 3] = m[i] ? (inner[i] ? 0 : 255) : (halo[i] ? 70 : 0);
-    }
-    tg.putImageData(id, 0, 0);
-    if (ghosts.size >= 24) ghosts.clear(); // sizes change with the frame: don't pile up
-    ghosts.set(k, gc);
+    tg.globalCompositeOperation = 'source-atop';
+    tg.fillStyle = `rgba(${CITY_RASTER_FOG}, 0.88)`; tg.fillRect(0, 0, w, h);
+    if (cache.size >= 24) cache.clear(); // sizes change with the frame: don't pile up
+    cache.set(k, sc);
   }
   g.globalAlpha = alpha;
-  g.drawImage(gc, x - pad, y - pad);
+  g.drawImage(sc, x, y);
   g.globalAlpha = 1;
 }
 
@@ -9002,9 +8990,9 @@ function cityRasterBack(g, D, geo, progress) {
 const cityRasterRailY = (geo) => geo.ground - geo.skyH * 0.28;
 
 /** The layer in front of the sky effects: the waterfront (dimmed until the
- *  streets light up, stage 2) and the quay under it, the tower (a thin outline
+ *  streets light up, stage 2) and the quay under it, the tower (a misty silhouette
  *  until LVL 6), the monorail's track behind the buildings (stage 4), the
- *  next 3 buildings as thin outlines, the standing ones, the one rising, and --
+ *  next 2 buildings as misty silhouettes, the standing ones, the one rising, and --
  *  from stage 2 -- the lamps in front of it all. Device px. */
 function cityRasterFront(g, D, geo, l2, l6, l4) {
   const M = CITY_RASTER_META, WF = M.waterfront, img = CITY_RASTER.img, W = g.canvas.width, H = g.canvas.height;
@@ -9025,7 +9013,7 @@ function cityRasterFront(g, D, geo, l2, l6, l4) {
     g.fillStyle = 'rgba(80, 240, 250, 0.16)'; g.fillRect(0, qy, W, Math.max(1, Math.round(D)));
   }
   const T = geo.tower, tx = Math.round(T.x * D), ty = Math.round(T.y * D), tw = Math.round(T.w * D), th = Math.round(geo.ground * D) - ty;
-  if (l6 < 1) cityRasterGhost(g, 'tower', (tg) => tg.drawImage(img.tower, 0, 0, tw, th), tx, ty, tw, th, '#50F0FA', 0.5 * (1 - l6), 120, geo.thick, Math.max(2, Math.round(tw * 0.02)), [(T.core.y - T.y) * D - 0.1 * th, (T.core.y - T.y) * D + 0.09 * th]);
+  if (l6 < 1) cityRasterSilhouette(g, 'tower', (tg) => tg.drawImage(img.tower, 0, 0, tw, th), tx, ty, tw, th, 0.5 * (1 - l6), { minLum: 120, closeR: Math.max(2, Math.round(tw * 0.02)), band: [(T.core.y - T.y) * D - 0.1 * th, (T.core.y - T.y) * D + 0.09 * th] });
   if (l6 > 0) { g.globalAlpha = l6; g.drawImage(img.tower, tx, ty, tw, th); g.globalAlpha = 1; }
   if (l4 > 0) {
     // the monorail's track: a dark beam on slim pylons, a dim light strip, behind the buildings
@@ -9039,7 +9027,7 @@ function cityRasterFront(g, D, geo, l2, l6, l4) {
   }
   geo.list.forEach(b => {
     const dev = b.dev = cityRasterEdges(b, D, geo.ground), top = dev.e[dev.e.length - 1], hh = dev.e[0] - top;
-    if (b.state !== 'built') cityRasterGhost(g, 'b' + b.s.buildRank + '.' + b.n, (tg) => cityRasterSegs(tg, b, dev, b.n + 2, -dev.xd, -top), dev.xd, top, dev.wd, hh, b.col, b.state === 'ghost' ? 0.42 : 0.55, 0, geo.thick, 2);
+    if (b.state !== 'built') cityRasterSilhouette(g, 'b' + b.s.buildRank + '.' + b.n, (tg) => cityRasterSegs(tg, b, dev, b.n + 2, -dev.xd, -top), dev.xd, top, dev.wd, hh, 0.5);
     if (b.state !== 'ghost') cityRasterSegs(g, b, dev, b.segs);
   });
   if (l2 > 0) {
@@ -9315,7 +9303,7 @@ function drawCityRasterScene(canvas, c, progress, t, opts, fade = 1) {
   // (a tag that has no sky over the crane sits on the promenade, clear of the sector switch under it)
   if (site && opts.siteLabel && !opts.noSiteTag && !reveal) drawCitySiteTag(canvas, ctx, w, Math.min(ground, h - (opts.floor || 0)) - 12, site, t, opts);
   canvas.__skyline = { top: skyline, skyTop, stage }; // (QA: the tallest building / crane vs the headline)
-  canvas.__outlines = { next: geo.list.filter(b => b.state === 'ghost').length, tower: stage >= 6 ? 'solid' : 'outline', sw: geo.sw * D }; // (QA: the outlined next buildings, the tower, the waterfront's device px per source px)
+  canvas.__silhouettes = { next: geo.list.filter(b => b.state === 'ghost').length, tower: stage >= 6 ? 'solid' : 'silhouette', sw: geo.sw * D }; // (QA: the misty next buildings, the tower, the waterfront's device px per source px)
   if (reveal) cityRasterReveal(ctx, w, h, ground, skyTop, reveal);
   canvas.__reveal = reveal ? reveal.level : 0;
   if (mini) return;

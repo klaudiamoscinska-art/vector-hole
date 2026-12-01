@@ -44,7 +44,7 @@ const FRAME = async ({ L, c, sector, t }) => {
   const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
   let lit = 0, sum = 0, sum2 = 0, n = 0;
   for (let i = 0; i < d.length; i += 16) { const v = d[i] + d[i + 1] + d[i + 2]; if (v > 300) lit++; sum += v; sum2 += v * v; n++; }
-  return { raster: cv.__cityRaster, stage: cv.__skyline && cv.__skyline.stage, skyline: cv.__skyline && cv.__skyline.top, textBottom: pitch.offsetTop + pitch.offsetHeight - cv.offsetTop, lit: lit / n, spread: Math.sqrt(Math.max(0, sum2 / n - (sum / n) ** 2)), url: cv.toDataURL(), outl: cv.__outlines || null };
+  return { raster: cv.__cityRaster, stage: cv.__skyline && cv.__skyline.stage, skyline: cv.__skyline && cv.__skyline.top, textBottom: pitch.offsetTop + pitch.offsetHeight - cv.offsetTop, lit: lit / n, spread: Math.sqrt(Math.max(0, sum2 / n - (sum / n) ** 2)), url: cv.toDataURL(), sil: cv.__silhouettes || null };
 };
 
 async function moduleChecks() {
@@ -73,7 +73,7 @@ async function moduleChecks() {
 
 async function miastoChecks(url) {
   const out = [];
-  // (the 5th frame is a phone at DPR 3: the thin outlines and the waterfront scale are in device px)
+  // (the 5th frame is a phone at DPR 3: the misty silhouettes and the waterfront scale are in device px)
   for (const [w, h, dsf] of [[390, 844, 2], [375, 667, 2], [1280, 720, 1], [320, 568, 2], [390, 844, 3]]) {
     const g = await open(url, { w, h, dsf });
     await g.page.waitForFunction(() => document.getElementById('hubCityCanvas').__cityRaster === true, null, { timeout: 8000 }).catch(() => {});
@@ -87,11 +87,11 @@ async function miastoChecks(url) {
     const F99 = [];
     for (const lv of [1, 2, 3, 4, 5]) F99.push(await g.page.evaluate(FRAME, { L: lv, c: 99, sector: 'center', t: 7.5 }));
     out.push(report(`CR-2 ${tag}: at 99% charge (LVL 1-5) nothing rises over the headline`, F99.every(x => x.raster === true && x.skyline >= x.textBottom - 2), JSON.stringify(F99.map(x => [x.stage, Math.round(x.skyline), x.textBottom]))));
-    // the next buildings are thin outlines: at most 3 (2 on a thumbnail), the Core tower an outline until LVL 6, solid from it
+    // the next buildings are far, misty silhouettes: at most 2 (LVL 1 shows 2), the Core tower one before LVL 6 and solid from it
     const all = [...F99, L[1], L[3]];
-    out.push(report(`CR-2 ${tag}: the next buildings are at most 3 outlines, the Core tower is an outline before LVL 6 and solid at LVL 6`, all.every(x => x.outl && x.outl.next <= 3 && x.outl.tower === 'outline') && L[6].outl && L[6].outl.tower === 'solid' && L[6].outl.next === 0 && L[1].outl.next === 3, JSON.stringify([...all.map(x => [x.stage, x.outl && x.outl.next, x.outl && x.outl.tower]), [6, L[6].outl && L[6].outl.next, L[6].outl && L[6].outl.tower]])));
+    out.push(report(`CR-2 ${tag}: the next buildings are at most 2 misty silhouettes, the Core tower is a silhouette before LVL 6 and solid at LVL 6`, all.every(x => x.sil && x.sil.next <= 2 && x.sil.tower === 'silhouette') && L[6].sil && L[6].sil.tower === 'solid' && L[6].sil.next === 0 && L[1].sil.next === 2, JSON.stringify([...all.map(x => [x.stage, x.sil && x.sil.next, x.sil && x.sil.tower]), [6, L[6].sil && L[6].sil.next, L[6].sil && L[6].sil.tower]])));
     // the waterfront is never drawn above its own resolution (device px per source px <= 1)
-    out.push(report(`CR-2 ${tag}: the waterfront (trees, bushes) is drawn at most 1:1 with its bitmap`, [...all, L[6]].every(x => x.outl && x.outl.sw <= 1.0001), JSON.stringify([...new Set([...all, L[6]].map(x => x.outl && +x.outl.sw.toFixed(3)))])));
+    out.push(report(`CR-2 ${tag}: the waterfront (trees, bushes) is drawn at most 1:1 with its bitmap`, [...all, L[6]].every(x => x.sil && x.sil.sw <= 1.0001), JSON.stringify([...new Set([...all, L[6]].map(x => x.sil && +x.sil.sw.toFixed(3)))])));
     if (h >= 667) out.push(report(`CR-2 ${tag}: three different cities -- lit share LVL 1 < LVL 3 < LVL 6`, L[1].lit < L[3].lit && L[3].lit < L[6].lit && new Set([L[1].url, L[3].url, L[6].url]).size === 3, JSON.stringify(rows.map(x => [x.lv, x.lit]))));
     out.push(report(`CR-2 ${tag}: no runtime errors`, g.errors.length === 0, g.errors.slice(0, 2).join(' | ')));
     await g.browser.close();
