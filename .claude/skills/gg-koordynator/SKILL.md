@@ -137,7 +137,7 @@ Rozbieżność → wróć do wykonawcy z konkretną listą (liczy się jako rund
 
 ### 5. Recenzja niezależna
 Wczytaj `zlecenie-recenzenta.md`. Uruchom Agent `subagent_type: "gg-recenzent"`
-(`model`/`effort` z `modele.md`, domyślnie `opus`/`high`). Przekaż kartę zadania,
+(`model`/`effort` z `modele.md` według rzeczywistego diffu `<baza>..<SHA>`; wątpliwość → `opus`/`high`). Przekaż kartę zadania,
 gałąź, bazę i SHA, listę testów do potwierdzenia — **bez uzasadnień wykonawcy**.
 Zapisz odpowiedź dosłownie do `RECENZJA.md`; swoje uwagi dopisz osobno, oznaczone
 „KOORDYNATOR:”. Właścicielka może zamiast tego (albo dodatkowo) przekazać recenzję

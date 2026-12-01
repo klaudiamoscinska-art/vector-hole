@@ -25,7 +25,7 @@ approval given for one PR or stage never carries over to another.
 5. **Independent review** (GG-KOORD-01, owner decision A1/B1 2026-12-01) —
    either counts as the full review: (a) the `gg-recenzent` agent
    (`.claude/agents/gg-recenzent.md`: fresh context, no edit tools — the shell
-   remains, so "no edits" is an instruction, not a lock — model per `.claude/skills/gg-koordynator/modele.md`, Opus high by default), launched
+   remains, so "no edits" is an instruction, not a lock — model per `.claude/skills/gg-koordynator/modele.md` when launched by `gg-koordynator`; otherwise Opus high, the agent default), launched
    by `gg-koordynator` or, in a stage run without it, on the owner's request
    from any session, given the task, the branch and SHA range and the claimed
    test results, never the executor's reasoning; verdict `OK` / `DO POPRAWY` /

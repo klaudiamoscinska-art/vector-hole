@@ -21,11 +21,17 @@ tylko dla kroków z ryzykiem dla zapisu, ekonomii, publikacji lub wydajności.
 
 | Zmiana | Model | Effort |
 |---|---|---|
-| Rozgrywka, balans, ekonomia, zapis/migracja, wydajność (pętla renderu), workflow/skrypt wydania, bezpieczeństwo | `opus` | `high` |
-| Pozostały kod: menu/UI, teksty (+`I18N_EN`), `qa/` — bez logiki rozgrywki, zapisu i pętli renderu | `sonnet` | `high` |
+| Rozgrywka, balans, ekonomia, zapis/migracja, wydajność (pętla renderu), workflow/skrypt wydania, bezpieczeństwo (`escapeHtml`, `innerHTML`), testy bramek z `CLAUDE.md` (`qa/save-safety.mjs`, `qa/px02-isolation.mjs`, `qa/release.mjs`, `qa/release-recovery.mjs`, `qa/instructions.mjs`) | `opus` | `high` |
+| Pozostały kod: menu/UI, teksty (+`I18N_EN`), pozostałe testy `qa/` (UI/menu, ekrany) — bez logiki rozgrywki, zapisu i pętli renderu | `sonnet` | `high` |
 | Zasady i bramki: `CLAUDE.md`, `docs/claude/DEPLOYMENT.md`, `docs/E3_ROLLBACK_PLAN.md`, `.claude/agents/`, ten skill | `opus` | `high` |
 | Tylko grafika według istniejącego wzorca (bez nowej logiki) | `sonnet` | `high` |
 | Pozostała dokumentacja (GDD, CHANGELOG, raporty) | `sonnet` | `medium` |
+
+Wiersz recenzenta wybiera koordynator **na etapie 5, po rzeczywistym diffie**
+`git diff <baza>..<SHA>` (nie z karty zadania). Zmiana mieszana albo wątpliwa →
+najwyższy pasujący wiersz (`opus`/`high`). Reguła z początku pliku („wyższy poziom tylko
+przy ryzyku…”) nie dotyczy recenzenta. Recenzja uruchomiona poza koordynatorem =
+`opus`/`high` (domyślne z pliku agenta).
 
 ## Koordynator (sesja główna)
 Właścicielka uruchamia go na `opus` (decyzje i ocena wyników). Koordynator czyta
