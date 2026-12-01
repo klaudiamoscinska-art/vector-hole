@@ -8760,7 +8760,7 @@ const CITY_RASTER_TYPES = [
   ['09', '10', '10', '10', '09']  // gold: slope / dome
 ];
 /** The waterfront's scale per css px of slot width, and the Core tower's widest share of the picture. */
-const CITY_RASTER_WF_PER_SLOT = 0.0108;
+const CITY_RASTER_WF_PER_SLOT = 0.0065;
 const CITY_RASTER_TOWER_MAX_W = 0.3;
 
 /** The bitmaps: decoded once, lazily (the first Centrum frame asks); 'failed'
@@ -9034,8 +9034,8 @@ function cityRasterFront(g, D, geo, l2, l6, l4) {
     // the lamp heads, cut from the waterfront, stand in front of the buildings once the streets are lit
     g.globalAlpha = l2;
     geo.tiles.forEach(x => WF.lamps.forEach(([lx, ly]) => {
-      const sx = lx - 22, sy = ly - 30, sh = WF.pavementTop - sy;
-      g.drawImage(img.waterfront, sx, sy, 44, sh, x * D + sx * s, wy + sy * s, 44 * s, sh * s);
+      const sx = lx - 30, sy = ly - 42, sh = WF.pavementTop - sy;
+      g.drawImage(img.waterfront, sx, sy, 60, sh, x * D + sx * s, wy + sy * s, 60 * s, sh * s);
     }));
     g.globalAlpha = 1;
   }
@@ -9139,7 +9139,7 @@ function cityRasterStreet(ctx, geo, t, street) {
   const { w, ground, sw, mini } = geo, warm = CITY_RASTER.stamp('255, 214, 130');
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
-  const r = Math.max(3, 40 * sw);
+  const r = Math.max(3, 70 * sw);
   geo.lamps.forEach((l, i) => {
     ctx.globalAlpha = street * (0.55 + 0.2 * Math.sin(t * 1.7 + i * 1.3));
     ctx.drawImage(warm, l.x - r, l.y - r, r * 2, r * 2);
