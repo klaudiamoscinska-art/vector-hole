@@ -37,8 +37,13 @@ Everything else costs tokens only when read. Typical on-demand sizes:
    full run (a full `run-all` log is ~100–200 KB).
 6. **Match the checks to the change.** Docs/instructions only → the doc checks
    in `docs/claude/SKILLS_PACK.md` "P00 inside a stage", no game QA. Code →
-   the affected suites first, `run-all` once on base and candidate; reuse the
-   stage's own runs as the P00 gate table instead of a second full run.
+   only what the change needs (owner decision 2026-12-01): the affected suites,
+   the P00-CORE gate suites and the suites `CLAUDE.md` requires for the area,
+   each on base and candidate once; a full `run-all` (once, base and candidate)
+   only when truly required — gameplay, balance, economy, save/migration,
+   release workflow, or a wide change (details:
+   `.claude/skills/gg-koordynator/SKILL.md` stage 7). Reuse the stage's own
+   runs as the P00 gate table instead of a second full run.
 7. **Wide searches → a search subagent** (Explore) that returns only the
    conclusion, when a question needs many files.
 8. **HANDOFFs replace history.** A new session starts from the last HANDOFF

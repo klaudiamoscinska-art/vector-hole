@@ -171,6 +171,17 @@ Kolejność wg `docs/claude/DEPLOYMENT.md` „Stage flow”:
 push gałęzi → PR (treść: zmiany, bramki z bazą, recenzja, HANDOFF) → merge (domyślnie
 właścicielka; Claude tylko przy zdaniu autoryzującym ten PR w bieżącej wiadomości) →
 sprawdzenie produkcji (krok 8 Stage flow). Push na staging = osobna zgoda.
+Testy przed pushem (decyzja właścicielki 2026-12-01): **tylko to, co trzeba** — zestawy
+z `zlecenie-wykonawcy.md` „Dobór testów” (obszar zmiany + bramki P00-CORE + zestawy
+wymagane przez `CLAUDE.md` dla obszaru), baza i kandydat. Pełny `node qa/run-all.mjs` —
+raz, na bazie i kandydacie, **tylko gdy naprawdę wymagany**: etap rusza rozgrywkę, balans,
+ekonomię, zapis/migrację, workflow/skrypt wydania albo zmiana jest szeroka (wiele obszarów);
+decyduje i zleca koordynator (wykonawca `sonnet`/`low`); FAIL → ten zestaw solo na bazie
+i kandydacie. `run-all` nie zastępuje zestawów wymaganych przez `CLAUDE.md` dla obszaru
+(np. pełne `balance1`, `calibrate`, `check_pages_workflow.py` nie są w `run-all`).
+Pominięte zestawy w raporcie = NOT RUN z powodem. Commit po przebiegu testów → powtórz
+zestawy, których dotyczy różnica, a resztę zgłoś jako wynik z poprzedniego SHA
+(w PR: NOT VERIFIED dla nowego SHA + zakres różnicy).
 Każdy commit po recenzji → recenzja różnicy przed merge.
 Brak tożsamości git lub `gh` → `git -c user.name=… -c user.email=…` i API
 (pamięć właścicielki / `docs/claude/DEPLOYMENT.md`).

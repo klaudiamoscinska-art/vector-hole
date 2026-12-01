@@ -59,6 +59,15 @@ w kopii bazowej i w worktree kandydata. Zestawy:
 - <…>
 Zrzuty ekranu (telefon 375×667 i desktop, oraz <inne>) do `qa/out/<id>/zrzuty/`.
 Typ etapu: <tylko dokumentacja → `node qa/instructions.mjs` + `python .claude/vertical-hole-prompts/check_prompts.py` | kod → jak wyżej>.
+Dobór testów (decyzja właścicielki 2026-12-01 — tylko to, co trzeba). Etap z kodem zawsze:
+(1) zestawy obszaru zmiany; (2) zestawy bramek P00-CORE z `docs/claude/SKILLS_PACK.md`
+„P00 inside a stage” (`v22`, `px02-isolation`, `flow`, `ftue1`, `ftue3`, `leave-run`,
+`campaign-bots`, `save-safety`) — tabela bramek w raporcie; (3) zestawy, których `CLAUDE.md`
+wymaga dla obszaru (Economy: `v18` / `balance1` / `calibrate` + `difficulty`; Deployment:
+`release`, `release-recovery`, `check_pages_workflow.py`; tekst: `v19`). Każdy zestaw
+uruchamiasz na bazie **raz — przy pierwszym użyciu** (zwykle runda 1); w kolejnych rundach
+tylko kandydat, i tylko zestawy, których dotyczy poprawka. **Bez `node qa/run-all.mjs`**,
+chyba że zlecenie mówi inaczej (decyduje koordynator, SKILL.md etap 7).
 
 ## Commity
 Lokalne commity na tej gałęzi, logiczne, po sprawdzeniu listy plików (bez ślepego
