@@ -25,7 +25,9 @@
 //         the roadmap's thumbnails (Centrum LVL 2-6, Drugi brzeg LVL 7-12) are painted
 //  - CR-6 the LVL 6 Centrum and the LVL 12 Drugi brzeg frame cost, painted vs Canvas, same page (compare with the base on the same
 //         machine: qa/visual1.mjs V1-8)
-// Usage: node qa/cityraster1.mjs [--base=DIR] [--only=module,miasto,fallback,shore,reveal,cost]
+//  - CR-7 the painted Drugi brzeg on every frame of qa/responsive.mjs's MATRIX (portals, landscape phones, tablets, the owner's
+//         devices) and on a canvas far too short for it (40 / 24 / 12 css px): painted, no hang, no runtime error
+// Usage: node qa/cityraster1.mjs [--base=DIR] [--only=module,miasto,fallback,shore,frames,reveal,cost]
 import fs from 'node:fs';
 import path from 'node:path';
 import { serve, openGame, veteranSave, report, ROOT, isMain, frozenDateScript, QA_RANDOM } from './lib.mjs';
@@ -276,6 +278,52 @@ async function shoreChecks(url, baseDir) {
   return out;
 }
 
+/** GG-CITY-RASTER-02 fix 1: the painted Drugi brzeg on every frame of the responsive matrix (portals, phones on their side,
+ *  tablets, the owner's devices) -- LVL 6 / 7 / 9 / 12 and 99% at LVL 11: painted, the stage = the level, nothing over skyTop
+ *  (over the headline where there is room for the city), the water at least the switch's floor and the switch on it, no error;
+ *  and a very short Drugi brzeg canvas (40 / 24 / 12 css px) draws without hanging and without an error. */
+async function shoreFrameChecks(url) {
+  const out = [];
+  const { MATRIX } = await import('./responsive.mjs');
+  const rows = [];
+  for (const [w, h, kind] of MATRIX) {
+    const dsf = kind === 'desk' ? 1 : (kind === 'tablet' ? 2 : 3);
+    const g = await open(url, { w, h, dsf, hub: { coreLevel: 6, coreCharge: 0 } });
+    await g.page.waitForFunction(() => document.getElementById('hubCityCanvas').__cityRaster === true, null, { timeout: 8000 }).catch(() => {});
+    const run = await g.page.evaluate(SHORE_RUN, [[6, 0], [7, 0], [9, 0], [12, 0], [11, 99]]);
+    const roomy = (x) => x.art && x.art.h - x.text - x.art.floor - 10 >= 10;
+    const bad = run.filter(x => !(x.raster === true && x.sector === 'shore' && x.stage === x.L && x.art && x.art.water >= 1 && x.skyline >= x.skyTop - 0.01 && (!roomy(x) || x.skyline >= x.text - 2)
+      && x.art.waterH >= x.art.floor - 0.5 && (!roomy(x) || x.swTop >= x.art.waterY - 1))).map(x => x.L + '/' + x.c);
+    rows.push({ frame: `${w}x${h}@${dsf}`, bad, roomy: run.every(roomy), errors: g.errors.slice(0, 2) });
+    await g.browser.close();
+  }
+  out.push(report(`CR-7 the painted Drugi brzeg on all ${MATRIX.length} responsive frames (LVL 6 / 7 / 9 / 12, 99% at LVL 11): painted, the stage, nothing over the headline (over skyTop where the city has no room under it), the switch on the water, no runtime errors`,
+    rows.length === MATRIX.length && rows.every(r => !r.bad.length && !r.errors.length), JSON.stringify(rows.map(r => [r.frame, r.bad.join(' ') || 'ok', r.roomy ? 'room' : 'no room', ...r.errors]))));
+  // a canvas far shorter than any frame gives (the hub canvas forced to 40 / 24 / 12 css px): no hang, no error, still painted
+  const g = await open(url, { hub: { coreLevel: 9, coreCharge: 50 } });
+  await g.page.waitForFunction(() => document.getElementById('hubCityCanvas').__cityRaster === true, null, { timeout: 8000 }).catch(() => {});
+  const tiny = [];
+  for (const px of [40, 24, 12]) {
+    const r = await Promise.race([
+      g.page.evaluate((px) => {
+        const gm = window.game, cv = document.getElementById('hubCityCanvas');
+        cancelAnimationFrame(gm.screenAnimRaf); gm.screenAnimRaf = -1;
+        for (const k of ['height', 'minHeight', 'maxHeight']) cv.style[k] = px + 'px';
+        gm.hubSector = 'shore'; gm.hubCityShown = null; gm.hubCityLastT = 0; gm.hubCityReserveAt = 0; gm.hubCityReveal = null;
+        const t0 = performance.now();
+        for (const L of [6, 7, 9, 11, 12]) { gm.save.hub.coreLevel = L; gm.save.hub.coreCharge = 50; gm.hubCityShown = null; gm.renderHubCity(7.5); gm.hubCityLastT = 7.5; gm.renderHubCity(7.5); }
+        return { px, h: cv.clientHeight, raster: cv.__cityRaster, stage: cv.__skyline && cv.__skyline.stage, ms: Math.round(performance.now() - t0) };
+      }, px),
+      wait(10000).then(() => ({ px, hung: true }))
+    ]);
+    tiny.push(r);
+    if (r.hung) break;
+  }
+  out.push(report('CR-7 a very short Drugi brzeg canvas (40 / 24 / 12 css px, LVL 6-12) draws without hanging and without a runtime error', tiny.length === 3 && tiny.every(r => !r.hung && r.h === r.px && r.stage === 12) && g.errors.length === 0, JSON.stringify({ tiny, errors: g.errors.slice(0, 2) })));
+  await g.browser.close();
+  return out;
+}
+
 async function revealChecks(url) {
   const out = [];
   for (const reduced of [false, true]) {
@@ -333,7 +381,7 @@ async function costChecks(url) {
 }
 
 export async function runCityRaster1Checks(url, { baseDir = null, only = null } = {}) {
-  const parts = { module: () => moduleChecks(), miasto: () => miastoChecks(url), fallback: () => fallbackChecks(url), shore: () => shoreChecks(url, baseDir), reveal: () => revealChecks(url), cost: () => costChecks(url) };
+  const parts = { module: () => moduleChecks(), miasto: () => miastoChecks(url), fallback: () => fallbackChecks(url), shore: () => shoreChecks(url, baseDir), frames: () => shoreFrameChecks(url), reveal: () => revealChecks(url), cost: () => costChecks(url) };
   const out = [];
   for (const [k, fn] of Object.entries(parts)) if (!only || only.includes(k)) out.push(...await fn());
   return out;

@@ -9031,7 +9031,8 @@ function cityRasterBack(g, D, geo, progress) {
   g.fillStyle = '#04101D'; g.fillRect(0, 0, W, H);
   g.imageSmoothingQuality = 'high';
   const s = geo.ground * D / M.bg.horizon, tw = M.bg.w * s, th = M.bg.h * s;
-  for (let x = W / 2 - tw / 2 - Math.ceil((W / 2 - tw / 2) / tw) * tw; x < W; x += tw) {
+  // (a canvas too short for a street line -- Drugi brzeg's quay over the water can push it under 0 -- has no tiles: tw <= 0 never loops)
+  if (tw >= 1) for (let x = W / 2 - tw / 2 - Math.ceil((W / 2 - tw / 2) / tw) * tw; x < W; x += tw) {
     const x0 = Math.round(x), x1 = Math.round(x + tw);
     g.drawImage(img.bg, x0, 0, x1 - x0, th);
   }
@@ -9636,7 +9637,7 @@ function shoreRasterTypes() {
 
 /** The new bank glows brighter as it grows (SHORE_WINDOW_STAGE, as the Canvas sector's lit windows): a night veil over its
  *  buildings per window stage (6 = LVL 12: none). */
-const SHORE_RASTER_VEIL = [0.62, 0.62, 0.58, 0.5, 0.3, 0.15, 0];
+const SHORE_RASTER_VEIL = [0.66, 0.66, 0.62, 0.42, 0.26, 0.12, 0];
 
 /** Where the bridge's roadway lights run: this share down its deck band (railing top .. deck foot). */
 const SHORE_RASTER_ROAD = 0.66;
@@ -9651,7 +9652,8 @@ function shoreRasterGeom(w, h, progress, opts, D = 1) {
   const skyTop = clamp(opts.skyTop || (mini ? 2 : 14), mini ? 2 : 14, ground - 10);
   const pad = opts.skyTop ? 12 : 0, skyH = ground - skyTop;
   // (a very short panorama gives up the gap under the headline rather than flatten the buildings to nothing)
-  const room = Math.max(skyH - pad, skyH * 0.8), top0 = skyTop + 1, unit = w * 0.042;
+  // (and never below 1 px: a canvas too short for a city still draws -- flat -- and never hangs)
+  const room = Math.max(1, skyH - pad, skyH * 0.8), top0 = skyTop + 1, unit = w * 0.042;
   const rL = G.riverL * w, rR = G.riverR * w;
   const stage = shoreStageLevel(progress);
   const ob = progress * (CORE_CITY_TOP - CORE_CITY_CENTER_TOP);
@@ -9675,9 +9677,10 @@ function shoreRasterGeom(w, h, progress, opts, D = 1) {
   const cx0 = w * 0.07 - cW / 2;
   const core = { x: cx0, y: ground - cH, w: cW, h: cH, core: { x: cx0 + T.core[0] / T.w * cW, y: ground - cH + T.core[1] / T.h * cH } };
   // the waterfront's upper part (trees, lamps, railing) on the near quay, at the Centrum's scale
-  const sw = Math.min(w / CITY_SLOT_COUNT * CITY_RASTER_WF_PER_SLOT, Math.max(0.02, (h - (opts.skyTop || (mini ? 2 : 14))) * 0.55 / WF.h), (ground - top0) / WF.pavementTop, 1 / Math.max(1, D));
+  // (no room over the quay -- the canvas too short -- leaves the trees out: sw 0, no tiles)
+  const sw = Math.max(0, Math.min(w / CITY_SLOT_COUNT * CITY_RASTER_WF_PER_SLOT, Math.max(0.02, (h - (opts.skyTop || (mini ? 2 : 14))) * 0.55 / WF.h), (ground - top0) / WF.pavementTop, 1 / Math.max(1, D)));
   const tileW = WF.w * sw, tiles = [], lamps = [];
-  for (let x = rL - tileW; x + tileW > 0; x -= tileW) tiles.push(x);
+  if (tileW >= 2) for (let x = rL - tileW; x + tileW > 0; x -= tileW) tiles.push(x);
   tiles.forEach(x0 => WF.lamps.forEach(([lx, ly]) => { const x = x0 + lx * sw; if (x > -8 && x < rL - 2) lamps.push({ x, y: ground - (WF.pavementTop - ly) * sw }); }));
   // the bridge: its deck from quay to quay (a little onto each), the deck's foot on the ground line, its lamps under the headline
   const B = F.bridge, xL = rL - w * 0.012, xR = rR + w * 0.012;
@@ -9747,6 +9750,7 @@ function shoreRasterFront(g, D, geo, l, art) {
     pg.fillStyle = `rgba(4, 16, 29, ${veil})`; pg.fillRect(0, 0, W, gy);
     pg.globalCompositeOperation = 'source-over';
     g.drawImage(pl, 0, 0);
+    pl.width = pl.height = 0; // (a scene-sized canvas only while the layer is composed: released, not kept)
   }
   art.veil = veil;
   art.plots = plots;
