@@ -836,7 +836,13 @@ Zasada: na każdym ekranie jedna oczywista akcja, widoczna bez przewijania
   każdym poziomem pali się więcej okien, a ładowanie poziomu dalej
   stawia kolejne budynki. Poziom zdobyty w tej sesji odsłania etap raz
   (błysk, światło, „NOWY ETAP · …” pod nagłówkiem); mapa nagród ma
-  miniaturę miasta przy każdym poziomie. Po LVL 6 Centrum się nie
+  miniaturę miasta przy każdym poziomie. **GG-CITY-RASTER-01:** Centrum
+  jest malowaną panoramą z bitmap (niebo z mglistym miastem, nabrzeże z
+  drzewkami i latarniami, 10 typów budynków składanych z dachu, pięter i
+  parteru, Wieża Rdzenia); kolejne budynki i wieża przed LVL 6 są
+  hologramami, budowany budynek rośnie piętro po piętrze pod dźwigiem,
+  latarnie zapalają się na LVL 2. Etapy, liczba budynków i wysokości bez
+  zmian; bez bitmap (zanim się wczytają) rysuje się miasto Canvas. Po LVL 6 Centrum się nie
   zmienia; dalsze poziomy budują Drugi brzeg (CITY-2, `drawShoreScene()`:
   ta sama panorama z boku, te same budynki, dźwig i ulica, plus most,
   nabrzeże i pas rzeki z oszczędnymi odbiciami); po LVL 12 bez zmian
@@ -985,7 +991,7 @@ główna akcja, złoto — nagroda i cena, zieleń — ukończone / do odebrania
 (`design/ui2/`). Tylko obraz: żadna reguła, cena, nagroda ani pole zapisu.
 
 - **Miasto:** panorama Core City jest tłem ekranu (na telefonie od krawędzi
-  do krawędzi; `drawCityScene()` bez zmian), herb **LVL**, kapsuła
+  do krawędzi; `drawCityScene()` bez zmian; od GG-CITY-RASTER-01 Centrum malowane z bitmap), herb **LVL**, kapsuła
   „Następna nagroda” z procentem i **szyną LVL 1–6** (poziomy osiągnięte
   pełne, bieżący z rzeczywistym ładunkiem; zbudowane miasto LVL 6 zachowuje
   pasek swojej powtarzalnej premii). CITY-2: nad kapsułą mały przełącznik

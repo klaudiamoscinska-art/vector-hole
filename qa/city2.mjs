@@ -12,7 +12,8 @@
 //     stays in view across a level-up.
 //  4. Sanitation: broken hub values load as a valid level and draw.
 //  5. A new player starts on the Centrum at LVL 1, Drugi brzeg locked.
-//  6. Look: the Centrum is pixel-identical to the base revision; Drugi brzeg
+//  6. Look: the Centrum's Canvas drawing (GG-CITY-RASTER-01: the fallback when its bitmaps cannot
+//     be decoded) is pixel-identical to the base revision; Drugi brzeg
 //     changes visibly at every level 6 -> 12 on a phone; nothing over the
 //     headline; the switch never covers the headline or GRAJ (still the
 //     biggest action); the roadmap lists LVL 2-12 with thumbnails.
@@ -27,8 +28,8 @@ const BASE_REV = process.env.VH_CITY2_BASE || '0e67e2fd0d2a609000a2bca93c2166619
 const READY = () => window.game && window.__qaBridge && window.__qaBridge.ready && window.game.state;
 const FROZEN = '2026-11-13T10:00:00Z';
 
-async function open(url, { w = 390, h = 844, mobile = true, locale = 'pl-PL', hub = null, edit = null, fresh = false } = {}) {
-  const g = await openGame(url, { viewport: { width: w, height: h }, mobile, deviceScaleFactor: 1, locale, initScript: frozenDateScript(FROZEN) + QA_RANDOM });
+async function open(url, { w = 390, h = 844, mobile = true, locale = 'pl-PL', hub = null, edit = null, fresh = false, extra = '' } = {}) {
+  const g = await openGame(url, { viewport: { width: w, height: h }, mobile, deviceScaleFactor: 1, locale, initScript: frozenDateScript(FROZEN) + QA_RANDOM + extra });
   if (!fresh) {
     const s = await veteranSave(g.page, { missions: 29, coins: 1240, runsPlayed: 23 });
     if (hub) s.hub = hub;
@@ -249,9 +250,13 @@ function baseRoot() {
   for (const f of ['index.html', 'game.js', 'style.css']) fs.writeFileSync(path.join(dir, f), revisionFile(BASE_REV, f));
   return dir;
 }
+/** GG-CITY-RASTER-01: the Centrum is painted from WebP bitmaps (qa/cityraster1.mjs); with them failing to
+ *  decode the game keeps the Canvas Centrum -- this script makes every image decode fail, so the Canvas
+ *  fallback is what is compared with the base revision here. */
+export const NO_BITMAPS = 'HTMLImageElement.prototype.decode = function () { return Promise.reject(new Error("qa: no bitmaps")); };';
 /** Hub canvas frames of the Centrum at fixed times (no easing), plus the roadmap's Centrum thumbnails. */
-async function centerFrames(url, w, h) {
-  const g = await open(url, { w, h, mobile: w < 600, hub: { coreLevel: 1, coreCharge: 0 } });
+async function centerFrames(url, w, h, extra = '') {
+  const g = await open(url, { w, h, mobile: w < 600, hub: { coreLevel: 1, coreCharge: 0 }, extra });
   await wait(500);
   const frames = [];
   for (const [L, c] of [[1, 0], [1, 40], [2, 63], [3, 46], [4, 99], [5, 8], [6, 0], [6, 72], [7, 10], [9, 50]]) {
@@ -279,9 +284,9 @@ async function lookChecks(url) {
   // the Centrum, pixel for pixel, against the base revision
   const base = await serve({ root: baseRoot() });
   for (const [w, h] of [[390, 844], [1280, 720], [375, 667]]) {
-    const a = await centerFrames(base.url, w, h), b = await centerFrames(url, w, h);
+    const a = await centerFrames(base.url, w, h), b = await centerFrames(url, w, h, NO_BITMAPS);
     const diff = a.frames.map((f, i) => (f === b.frames[i] ? null : f.split(':')[0])).filter(Boolean);
-    out.push(report(`Centrum ${w}x${h}: every frame (LVL 1-6 and a finished Centrum seen from LVL 7 / 9) and the LVL 2-6 roadmap thumbnails are pixel-identical to the base revision`, a.frames.length === 15 && b.frames.length === 15 && !diff.length && !b.errors.length, diff.join(', ') || `${b.frames.length} frames`));
+    out.push(report(`Centrum ${w}x${h} (the Canvas Centrum, bitmaps failing -- GG-CITY-RASTER-01): every frame (LVL 1-6 and a finished Centrum seen from LVL 7 / 9) and the LVL 2-6 roadmap thumbnails are pixel-identical to the base revision`, a.frames.length === 15 && b.frames.length === 15 && !diff.length && !b.errors.length, diff.join(', ') || `${b.frames.length} frames`));
   }
   base.server.close();
   // Drugi brzeg: every level a visible change, nothing over the headline, the switch placed well

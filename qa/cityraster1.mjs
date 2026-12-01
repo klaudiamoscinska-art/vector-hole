@@ -1,0 +1,196 @@
+// GG-CITY-RASTER-01: the Core City Centrum painted from the WebP bitmaps of city-raster.js (tools/build-city-raster.mjs).
+// Compares THIS checkout (AFTER) with a base checkout (BEFORE, --base=DIR, a git worktree of origin/main):
+//  - CR-1 the module: city-raster.js is imported statically by game.js ('./city-raster.js'), <= 900 KB, holds the sky, the
+//         waterfront, the Core tower and 10 building types x roof / floor / base, every one a WebP that decodes at the size its
+//         meta says (one width per type, the floor tile as wide as the roof and the base)
+//  - CR-2 Miasto at LVL 1 / 3 / 6 on 390x844, 375x667, 1280x720 and 320x568: the bitmaps arrive (canvas.__cityRaster), the stage
+//         is the saved level, nothing rises over the headline, the picture is not empty, three different cities (lit share
+//         LVL 1 < 3 < 6), no runtime errors
+//  - CR-3 the bitmaps failing to decode: the Canvas Centrum, no runtime error (its pixels vs the base: qa/city2.mjs)
+//  - CR-4 Drugi brzeg (LVL 6, 7, 9, 12) and its roadmap thumbnails are pixel-identical to the base (needs --base)
+//  - CR-5 the stage reveal plays on the painted city (also with reduced motion: the banner only); the roadmap's Centrum
+//         thumbnails are painted
+//  - CR-6 the LVL 6 frame cost, painted vs Canvas, same page (compare with the base on the same machine: qa/visual1.mjs V1-8)
+// Usage: node qa/cityraster1.mjs [--base=DIR] [--only=module,miasto,fallback,shore,reveal,cost]
+import fs from 'node:fs';
+import path from 'node:path';
+import { serve, openGame, veteranSave, report, ROOT, isMain, frozenDateScript, QA_RANDOM } from './lib.mjs';
+import { NO_BITMAPS } from './city2.mjs';
+
+const arg = (n, d) => { const a = process.argv.find((x) => x.startsWith('--' + n + '=')); return a ? a.slice(n.length + 3) : d; };
+const READY = () => window.game && window.__qaBridge && window.__qaBridge.ready && window.game.state;
+const FROZEN = '2026-11-13T10:00:00Z';
+const wait = (ms) => new Promise(r => setTimeout(r, ms));
+
+async function open(url, { w = 390, h = 844, hub = { coreLevel: 1, coreCharge: 0 }, extra = '', dsf = 1, reduced = false } = {}) {
+  const g = await openGame(url, { viewport: { width: w, height: h }, mobile: w < 600, deviceScaleFactor: dsf, initScript: frozenDateScript(FROZEN) + QA_RANDOM + extra });
+  if (reduced) await g.page.emulateMedia({ reducedMotion: 'reduce' });
+  const s = await veteranSave(g.page, { missions: 29, coins: 1240, runsPlayed: 23 });
+  s.hub = hub;
+  await g.page.evaluate((v) => localStorage.setItem('vectorHoleSave_v1', JSON.stringify(v)), s);
+  await g.page.reload();
+  await g.page.waitForFunction(READY);
+  return g;
+}
+
+/** The hub canvas drawn at a fixed time with the level set (no easing), and what it says about itself. */
+const FRAME = async ({ L, c, sector, t }) => {
+  const gm = window.game, cv = document.getElementById('hubCityCanvas');
+  cancelAnimationFrame(gm.screenAnimRaf); gm.screenAnimRaf = -1;
+  gm.save.hub.coreLevel = L; gm.save.hub.coreCharge = c; gm.hubSector = sector; gm.updateCoinDisplays();
+  gm.hubCityShown = null; gm.hubCityLastT = 0; gm.hubCityReserveAt = 0; gm.hubCityReveal = null;
+  gm.renderHubCity(t); gm.hubCityLastT = t; gm.renderHubCity(t);
+  const pitch = document.querySelector('#hubHeroStage .hub-city-pitch');
+  const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+  let lit = 0, sum = 0, sum2 = 0, n = 0;
+  for (let i = 0; i < d.length; i += 16) { const v = d[i] + d[i + 1] + d[i + 2]; if (v > 300) lit++; sum += v; sum2 += v * v; n++; }
+  return { raster: cv.__cityRaster, stage: cv.__skyline && cv.__skyline.stage, skyline: cv.__skyline && cv.__skyline.top, textBottom: pitch.offsetTop + pitch.offsetHeight - cv.offsetTop, lit: lit / n, spread: Math.sqrt(Math.max(0, sum2 / n - (sum / n) ** 2)), url: cv.toDataURL() };
+};
+
+async function moduleChecks() {
+  const out = [];
+  const file = path.join(ROOT, 'city-raster.js'), size = fs.statSync(file).size, src = fs.readFileSync(file, 'utf8');
+  const game = fs.readFileSync(path.join(ROOT, 'game.js'), 'utf8');
+  out.push(report('CR-1 game.js imports the city bitmaps statically from ./city-raster.js; the module is <= 900 KB', /^import \{ CITY_RASTER_META, CITY_RASTER_DATA \} from '\.\/city-raster\.js';$/m.test(game) && size <= 900 * 1024, `${(size / 1024).toFixed(1)} KB`));
+  const { server, url } = await serve();
+  const g = await openGame(url, { viewport: { width: 390, height: 844 } });
+  const r = await g.page.evaluate(async () => {
+    const { CITY_RASTER_META: M, CITY_RASTER_DATA: D } = await import('/city-raster.js');
+    const size = async (u) => { const im = new Image(); im.src = u; await im.decode(); return [im.naturalWidth, im.naturalHeight, u.startsWith('data:image/webp;base64,')]; };
+    const res = { bg: await size(D.bg), waterfront: await size(D.waterfront), tower: await size(D.tower), mod: {} };
+    for (const id of Object.keys(D.mod)) res.mod[id] = { roof: await size(D.mod[id].roof), floor: await size(D.mod[id].floor), base: await size(D.mod[id].base) };
+    return { res, M };
+  });
+  const { res, M } = r;
+  const ids = Object.keys(res.mod).sort();
+  const okMod = ids.join() === '01,02,03,04,05,06,07,08,09,10' && ids.every(id => ['roof', 'floor', 'base'].every(p => res.mod[id][p][2] && res.mod[id][p][0] === M.mod[id].w && res.mod[id][p][1] === M.mod[id][p]));
+  const okLayers = [['bg', M.bg], ['waterfront', M.waterfront], ['tower', M.tower]].every(([k, m]) => res[k][2] && res[k][0] === m.w && res[k][1] === m.h);
+  out.push(report('CR-1 every bitmap is a WebP that decodes at its meta size: sky, waterfront, tower, 10 types x roof / floor / base of one width', okMod && okLayers && M.waterfront.lamps.length >= 4, JSON.stringify({ bg: res.bg, waterfront: res.waterfront, tower: res.tower, types: ids.length, lamps: M.waterfront.lamps.length })));
+  out.push(report('CR-1 no runtime errors', g.errors.length === 0, g.errors.slice(0, 2).join(' | ')));
+  await g.browser.close(); server.close();
+  return out;
+}
+
+async function miastoChecks(url) {
+  const out = [];
+  for (const [w, h] of [[390, 844], [375, 667], [1280, 720], [320, 568]]) {
+    const g = await open(url, { w, h, dsf: w < 600 ? 2 : 1 });
+    await g.page.waitForFunction(() => document.getElementById('hubCityCanvas').__cityRaster === true, null, { timeout: 8000 }).catch(() => {});
+    const L = {};
+    for (const lv of [1, 3, 6]) L[lv] = await g.page.evaluate(FRAME, { L: lv, c: 30, sector: 'center', t: 7.5 });
+    const rows = Object.entries(L).map(([lv, x]) => ({ lv: +lv, raster: x.raster, stage: x.stage, skyline: Math.round(x.skyline), text: x.textBottom, lit: +x.lit.toFixed(4), spread: Math.round(x.spread) }));
+    out.push(report(`CR-2 ${w}x${h}: the painted Centrum at LVL 1 / 3 / 6 (bitmaps in, the stage = the level, a picture -- not one flat color)`, rows.every(x => x.raster === true && x.stage === x.lv && x.spread > 20), JSON.stringify(rows)));
+    out.push(report(`CR-2 ${w}x${h}: nothing rises over the headline`, rows.every(x => x.skyline >= x.text - 2), JSON.stringify(rows.map(x => [x.lv, x.skyline, x.text]))));
+    if (h >= 667) out.push(report(`CR-2 ${w}x${h}: three different cities -- lit share LVL 1 < LVL 3 < LVL 6`, L[1].lit < L[3].lit && L[3].lit < L[6].lit && new Set([L[1].url, L[3].url, L[6].url]).size === 3, JSON.stringify(rows.map(x => [x.lv, x.lit]))));
+    out.push(report(`CR-2 ${w}x${h}: no runtime errors`, g.errors.length === 0, g.errors.slice(0, 2).join(' | ')));
+    await g.browser.close();
+  }
+  return out;
+}
+
+async function fallbackChecks(url) {
+  const out = [];
+  const g = await open(url, { extra: NO_BITMAPS });
+  await wait(800);
+  const r = await g.page.evaluate(FRAME, { L: 3, c: 40, sector: 'center', t: 7.5 });
+  out.push(report('CR-3 bitmaps failing to decode: Miasto draws the Canvas Centrum (a full picture, the stage, nothing over the headline), no runtime error', r.raster === false && r.stage === 3 && r.spread > 20 && r.skyline >= r.textBottom - 2 && g.errors.length === 0, JSON.stringify({ raster: r.raster, stage: r.stage, spread: Math.round(r.spread), errors: g.errors.slice(0, 2) })));
+  await g.browser.close();
+  return out;
+}
+
+async function shoreFrames(url, w, h) {
+  const g = await open(url, { w, h, hub: { coreLevel: 6, coreCharge: 0 } });
+  await wait(1500);
+  const frames = [];
+  for (const [L, c] of [[6, 0], [7, 30], [9, 50], [12, 0]]) { const f = await g.page.evaluate(FRAME, { L, c, sector: 'shore', t: 7.5 }); frames.push(`L${L}/${c}: ` + f.url); }
+  const thumbs = await g.page.evaluate(async () => {
+    window.game.openCoreCityRoadmap(); await new Promise(r => setTimeout(r, 150));
+    return [...document.querySelectorAll('#infoSheet canvas.info-roadmap-city')].filter(cv => +cv.dataset.cityLevel > 6).map(cv => 'T' + cv.dataset.cityLevel + ': ' + cv.toDataURL());
+  });
+  const errors = g.errors.slice();
+  await g.browser.close();
+  return { frames: frames.concat(thumbs), errors };
+}
+
+async function shoreChecks(url, baseDir) {
+  const out = [];
+  if (!baseDir) { console.log('  (CR-4 skipped: no --base=DIR -- NOT RUN)'); return out; }
+  const base = await serve({ root: path.resolve(baseDir) });
+  for (const [w, h] of [[390, 844], [1280, 720]]) {
+    const a = await shoreFrames(base.url, w, h), b = await shoreFrames(url, w, h);
+    const diff = a.frames.map((f, i) => (f === b.frames[i] ? null : f.split(':')[0])).filter(Boolean);
+    out.push(report(`CR-4 Drugi brzeg ${w}x${h}: LVL 6 / 7 / 9 / 12 and the LVL 7-12 roadmap thumbnails are pixel-identical to the base`, a.frames.length === 10 && b.frames.length === 10 && !diff.length && !b.errors.length, diff.join(', ') || `${b.frames.length} frames`));
+  }
+  base.server.close();
+  return out;
+}
+
+async function revealChecks(url) {
+  const out = [];
+  for (const reduced of [false, true]) {
+    const g = await open(url, { hub: { coreLevel: 3, coreCharge: 10 }, reduced });
+    await g.page.waitForFunction(() => document.getElementById('hubCityCanvas').__cityRaster === true, null, { timeout: 8000 }).catch(() => {});
+    const r = await g.page.evaluate(() => {
+      const gm = window.game, cv = document.getElementById('hubCityCanvas');
+      cancelAnimationFrame(gm.screenAnimRaf); gm.screenAnimRaf = -1; gm.hubSector = 'center';
+      const shots = [];
+      for (const age of [0.2, 0.6, 1.5, 2.8]) {
+        gm.hubCityShown = null; gm.hubCityLastT = 0; gm.hubCityReveal = null; gm.renderHubCity(10); gm.hubCityStageSeen = 3;
+        gm.hubCityReveal = { level: 3, t0: 10 - age }; gm.hubCityLastT = 10; gm.renderHubCity(10);
+        shots.push({ age, reveal: cv.__reveal, raster: cv.__cityRaster, url: cv.toDataURL().length });
+      }
+      return shots;
+    });
+    out.push(report(`CR-5 ${reduced ? 'reduced motion' : 'reveal'}: the LVL 3 stage reveal plays on the painted city${reduced ? ' (banner only)' : ''}`, r.every(x => x.reveal === 3 && x.raster === true) && g.errors.length === 0, JSON.stringify(r)));
+    await g.browser.close();
+  }
+  const g = await open(url, { hub: { coreLevel: 4, coreCharge: 20 } });
+  await g.page.waitForFunction(() => document.getElementById('hubCityCanvas').__cityRaster === true, null, { timeout: 8000 }).catch(() => {});
+  const th = await g.page.evaluate(async () => {
+    window.game.openCoreCityRoadmap(); await new Promise(r => setTimeout(r, 150));
+    return [...document.querySelectorAll('#infoSheet canvas.info-roadmap-city')].map(cv => ({ lv: +cv.dataset.cityLevel, raster: cv.__cityRaster, stage: cv.__skyline && cv.__skyline.stage }));
+  });
+  out.push(report('CR-5 the roadmap: LVL 2-6 thumbnails are the painted Centrum at their stage (LVL 7-12 = Drugi brzeg, Canvas)', th.filter(x => x.lv <= 6).every(x => x.raster === true && x.stage === x.lv) && th.filter(x => x.lv > 6).every(x => x.raster === undefined), JSON.stringify(th)));
+  out.push(report('CR-5 roadmap: no runtime errors', g.errors.length === 0, g.errors.slice(0, 2).join(' | ')));
+  await g.browser.close();
+  return out;
+}
+
+async function costChecks(url) {
+  const out = [];
+  const ms = {};
+  for (const [name, extra] of [['painted', ''], ['canvas', NO_BITMAPS]]) {
+    const g = await open(url, { hub: { coreLevel: 6, coreCharge: 30 }, extra, dsf: 2 });
+    // LVL 6 opens on Drugi brzeg: show the Centrum (its first frame asks for the bitmaps), let them arrive
+    await g.page.evaluate(() => { window.game.hubSector = 'center'; });
+    await wait(1500);
+    ms[name] = await g.page.evaluate(() => {
+      const gm = window.game; cancelAnimationFrame(gm.screenAnimRaf); gm.screenAnimRaf = null; gm.hubSector = 'center';
+      gm.renderHubCity(10); gm.renderHubCity(10.01);
+      const t0 = performance.now();
+      for (let i = 0; i < 240; i++) gm.renderHubCity(10 + i / 60);
+      return { ms: (performance.now() - t0) / 240, raster: document.getElementById('hubCityCanvas').__cityRaster };
+    });
+    await g.browser.close();
+  }
+  console.log(`  (LVL 6 Centrum, phone 390x844 DPR 2: painted ${ms.painted.ms.toFixed(2)} ms, Canvas ${ms.canvas.ms.toFixed(2)} ms per frame)`);
+  out.push(report('CR-6 the painted LVL 6 Centrum draws in under 8 ms a frame and no slower than the Canvas one + 1 ms (same machine, same page)', ms.painted.raster === true && ms.canvas.raster === false && ms.painted.ms < 8 && ms.painted.ms <= ms.canvas.ms + 1, JSON.stringify(ms)));
+  return out;
+}
+
+export async function runCityRaster1Checks(url, { baseDir = null, only = null } = {}) {
+  const parts = { module: () => moduleChecks(), miasto: () => miastoChecks(url), fallback: () => fallbackChecks(url), shore: () => shoreChecks(url, baseDir), reveal: () => revealChecks(url), cost: () => costChecks(url) };
+  const out = [];
+  for (const [k, fn] of Object.entries(parts)) if (!only || only.includes(k)) out.push(...await fn());
+  return out;
+}
+
+if (isMain(import.meta.url)) {
+  const { server, url } = await serve();
+  const only = arg('only', '') ? arg('only').split(',') : null;
+  const res = await runCityRaster1Checks(url, { baseDir: arg('base', null), only });
+  server.close();
+  const failed = res.filter(r => !r.ok);
+  console.log(`\n${res.length - failed.length}/${res.length} GG-CITY-RASTER-01 checks passed`);
+  process.exit(failed.length || !res.length ? 1 : 0);
+}
