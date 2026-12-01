@@ -171,6 +171,9 @@ Kolejność wg `docs/claude/DEPLOYMENT.md` „Stage flow”:
 push gałęzi → PR (treść: zmiany, bramki z bazą, recenzja, HANDOFF) → merge (domyślnie
 właścicielka; Claude tylko przy zdaniu autoryzującym ten PR w bieżącej wiadomości) →
 sprawdzenie produkcji (krok 8 Stage flow). Push na staging = osobna zgoda.
+Przed pushem etapu z kodem: pełny `node qa/run-all.mjs` **raz**, na końcowym SHA (zleca
+koordynator, wykonawca `sonnet`/`low`); FAIL → ten zestaw solo na bazie i kandydacie.
+Rundy robocze używają tylko testów szybkich (`zlecenie-wykonawcy.md` „Testy”).
 Każdy commit po recenzji → recenzja różnicy przed merge.
 Brak tożsamości git lub `gh` → `git -c user.name=… -c user.email=…` i API
 (pamięć właścicielki / `docs/claude/DEPLOYMENT.md`).
