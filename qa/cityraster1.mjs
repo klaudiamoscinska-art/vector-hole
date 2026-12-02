@@ -319,7 +319,7 @@ async function shoreFrameChecks(url) {
     tiny.push(r);
     if (r.hung) break;
   }
-  out.push(report('CR-7 a very short Drugi brzeg canvas (40 / 24 / 12 css px, LVL 6-12) draws without hanging and without a runtime error', tiny.length === 3 && tiny.every(r => !r.hung && r.h === r.px && r.stage === 12) && g.errors.length === 0, JSON.stringify({ tiny, errors: g.errors.slice(0, 2) })));
+  out.push(report('CR-7 a very short Drugi brzeg canvas (40 / 24 / 12 css px, LVL 6-12) stays painted (no exception into the Canvas fallback), quick, without a runtime error', tiny.length === 3 && tiny.every(r => !r.hung && r.raster === true && r.h === r.px && r.stage === 12 && r.ms < 2000) && g.errors.length === 0, JSON.stringify({ tiny, errors: g.errors.slice(0, 2) })));
   await g.browser.close();
   return out;
 }
