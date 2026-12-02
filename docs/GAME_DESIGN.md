@@ -629,7 +629,7 @@ przedstawia; numeracja misji (M01…M240) i zapisy bez zmian.
   premię, licznik w zapisie rośnie dalej jak dotąd (nigdy nie jest obniżany — `verifyMigration()`
   traktuje spadek jako utratę), a ekran pokazuje najwyżej LVL 12. Zapisy z LVL 7+ (z dawnej pętli
   premii) pokazują Drugi brzeg na swoim poziomie — bez przeliczania historii. Etapy: LVL 6 plac
-  budowy (most, puste działki, przerywane zarysy), 7 przyczółek i pierwsza ulica, 8 kwartał niskiej
+  budowy (most i Wieża Brzegu jako plan, pierwsze działki; w Canvas przerywane zarysy), 7 przyczółek i pierwsza ulica, 8 kwartał niskiej
   zabudowy, 9 usługi i plac, 10 fontanna na placu, 11 wysokie budynki i dominanta, 12 Wieża Brzegu i
   pełne oświetlenie. Miasto ma przełącznik „Centrum / Drugi brzeg” (widok tylko w sesji, nigdy w
   zapisie): bez ręcznego wyboru w sesji — sektor, który buduje ładowanie (Centrum poniżej LVL 6,
@@ -839,14 +839,44 @@ Zasada: na każdym ekranie jedna oczywista akcja, widoczna bez przewijania
   miniaturę miasta przy każdym poziomie. **GG-CITY-RASTER-01:** Centrum
   jest malowaną panoramą z bitmap (niebo z mglistym miastem, nabrzeże z
   drzewkami i latarniami, 10 typów budynków składanych z dachu, pięter i
-  parteru, Wieża Rdzenia); kolejne 3 budynki (i wieża przed LVL 6)
-  to tylko 2 ciemne, mgliste sylwetki (jak dalekie miasto), budowany budynek rośnie piętro po piętrze pod dźwigiem,
-  latarnie zapalają się na LVL 2. Etapy, liczba budynków i wysokości bez
+  parteru, Wieża Rdzenia); z kolejnych budynków widać tylko 2 następne
+  (na miniaturze mapy nagród 1) jako ciemne, mgliste sylwetki (jak dalekie
+  miasto), tak samo Wieża Rdzenia przed LVL 6; budowany budynek rośnie piętro po piętrze pod dźwigiem,
+  latarnie zapalają się na LVL 2. **GG-CITY-RASTER-02:** elementy etapów
+  też są malowane (Paczka B z ChatGPT): dźwig (głowica + powtarzany
+  maszt, hak i czerwone światło w kodzie), szyldy w pięciu kolorach
+  palety (LVL 3), tor kolejki na filarach, skład kolejki i szklane
+  kładki między wieżami (LVL 4), drony (LVL 5); ruch, migotanie i
+  światełka zostają w kodzie. Kładki biegną za budynkami, w prześwitach
+  między wieżami (nigdy przed budynkiem ani szyldem); szyld ma co trzeci
+  budynek pionowy i co trzeci poziomy, zawsze na własnej ścianie i nie na
+  sąsiedzie (bez miejsca — bez szyldu); na bardzo niskiej
+  panoramie (320×568) mieści się mniej elementów. Etapy, liczba budynków i wysokości bez
   zmian; bez bitmap (zanim się wczytają) rysuje się miasto Canvas. Po LVL 6 Centrum się nie
   zmienia; dalsze poziomy budują Drugi brzeg (CITY-2, `drawShoreScene()`:
   ta sama panorama z boku, te same budynki, dźwig i ulica, plus most,
   nabrzeże i pas rzeki z oszczędnymi odbiciami); po LVL 12 bez zmian
-  (§7: bez prestiżu). Żywa scena Areny z v17 zeszła z Miasta
+  (§7: bez prestiżu). **GG-CITY-RASTER-02 (runda 2):** Drugi brzeg też
+  jest malowany, w stylu Centrum (paczka GLITCH_GULP_Drugi_Brzeg_FINAL z
+  ChatGPT + budynki i dźwig z paczek Centrum): po lewej ostatnie bloki
+  Centrum i Wieża Rdzenia za drzewkami nabrzeża, malowana woda z
+  refleksami (ciemnieje ku dołowi, pod przełącznikiem), mur nabrzeża na
+  obu brzegach, most wantowy z bramą przyczółka — przed LVL 7 ciemne,
+  mgliste sylwetki (plan), od LVL 7 pełne, z lampami i światłami na
+  pomoście; nowy brzeg: działki z 10 typów budynków (sąsiedzi różnych
+  typów), rosnące piętro po piętrze pod dźwigiem, 2 następne jako mgliste
+  sylwetki (na miniaturze 1), ulica z latarniami i smugami świateł od
+  LVL 7; nowy brzeg rozjaśnia się z poziomem (jak okna w Canvas); plac z
+  fontanną, ławkami i latarniami (LVL 9; mglisty plan podczas ładowania
+  LVL 8 → 9), strumienie fontanny w kodzie (LVL 10); Wieża Brzegu za
+  placem — mglisty cel do LVL 10, rośnie pod dźwigiem w LVL 11 → 12, na
+  LVL 12 pełna, z pulsującą latarnią, zorzą, reflektorami i ciepłym
+  światłem na nabrzeżu i wodzie; szyldy od LVL 9. Przed LVL 6
+  (zablokowany) widać tylko plan. Etapy, działki, ich kolejność i
+  wysokości bez zmian; bez bitmap rysuje się dotychczasowy Drugi brzeg
+  Canvas. Na bardzo niskiej panoramie (320×568) cały sektor leży pod
+  nagłówkiem (jak w Canvas) — tam jest przyciemniony, by nagłówek został
+  czytelny. Żywa scena Areny z v17 zeszła z Miasta
   (dwa duże, ruchome panele to był nieporządek i zabierały miastu rolę
   haczyka); mini-runda została na ekranie powitalnym.
 - **Dzielnice:** poziomy pasek dzielnic (VISUAL-1: każda dzielnica ma

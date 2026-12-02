@@ -13,8 +13,8 @@
 //  4. Sanitation: broken hub values load as a valid level and draw.
 //  5. A new player starts on the Centrum at LVL 1, Drugi brzeg locked.
 //  6. Look: the Centrum's Canvas drawing (GG-CITY-RASTER-01: the fallback when its bitmaps cannot
-//     be decoded) is pixel-identical to the base revision; Drugi brzeg
-//     changes visibly at every level 6 -> 12 on a phone; nothing over the
+//     be decoded) is pixel-identical to the base revision; Drugi brzeg (painted
+//     from GG-CITY-RASTER-02) changes visibly at every level 6 -> 12 on a phone; nothing over the
 //     headline; the switch never covers the headline or GRAJ (still the
 //     biggest action); the roadmap lists LVL 2-12 with thumbnails.
 //  7. PL / EN copy, no runtime errors.
@@ -293,6 +293,9 @@ async function lookChecks(url) {
   for (const [w, h, mobile] of [[390, 844, true], [375, 667, true], [1280, 720, false]]) {
     const g = await open(url, { w, h, mobile, hub: { coreLevel: 6, coreCharge: 0 } });
     await wait(500);
+    // GG-CITY-RASTER-02: Drugi brzeg is painted from bitmaps -- every frame below is the painted one, not one fading in over the Canvas sector
+    await g.page.waitForFunction(() => document.getElementById('hubCityCanvas').__cityRaster === true, null, { timeout: 8000 }).catch(() => {});
+    await wait(400);
     const r = await g.page.evaluate(async () => {
       const gm = window.game, cv = document.getElementById('hubCityCanvas');
       cancelAnimationFrame(gm.screenAnimRaf); gm.screenAnimRaf = -1;

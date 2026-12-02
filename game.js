@@ -8747,8 +8747,8 @@ function drawCityScan(ctx, w, ground, t) {
  * city: cityLayout() slots (rng stream untouched), build order, stages,
  * skyTop, the reveal. What doesn't move is composed once into two offscreen
  * layers per size and state (behind / in front of the sky effects); a frame
- * blits them and draws only the moving parts. Drugi brzeg (drawShoreScene())
- * keeps the Canvas city. Looks only -- no save, no economy. */
+ * blits them and draws only the moving parts. Drugi brzeg is painted the same
+ * way (drawShoreRasterScene(), GG-CITY-RASTER-02). Looks only -- no save, no economy. */
 
 /** A slot's painted type: two per CITY_PALETTE color (buildRank % 5), the one
  *  nearer its roof (0 flat, 1 setback, 2 spire, 3 dome, 4 slant). */
@@ -8762,11 +8762,13 @@ const CITY_RASTER_TYPES = [
 /** The waterfront's scale per css px of slot width, and the Core tower's widest share of the picture. */
 const CITY_RASTER_WF_PER_SLOT = 0.0065;
 const CITY_RASTER_TOWER_MAX_W = 0.3;
+/** The five sign colors of the stage bitmaps, in CITY_PALETTE order (cyan, violet, pink, green, gold). */
+const CITY_RASTER_SIGN_COLORS = ['cyan', 'fiolet', 'roz', 'ziel', 'zloto'];
 
 /** The bitmaps: decoded once, lazily (the first Centrum frame asks); 'failed'
  *  (no WebP, a decode error) keeps the Canvas city for the session. */
 const CITY_RASTER = {
-  status: 'idle', img: null, readyAt: 0, cache: null, scratch: null, silhouettes: null, stamps: new Map(),
+  status: 'idle', img: null, readyAt: 0, cache: null, scratch: null, shore: null, shoreScratch: null, silhouettes: null, sprites: null, stamps: new Map(),
   start() {
     if (this.status !== 'idle') return;
     this.status = 'loading';
@@ -8780,6 +8782,13 @@ const CITY_RASTER = {
       };
       img.bg = make(D.bg); img.waterfront = make(D.waterfront); img.tower = make(D.tower);
       for (const id of Object.keys(D.mod)) img.mod[id] = { roof: make(D.mod[id].roof), floor: make(D.mod[id].floor), base: make(D.mod[id].base) };
+      // GG-CITY-RASTER-02: the stage elements (Paczka B)
+      const S = D.stage, st = img.stage = { signV: {}, signH: {} };
+      for (const k of ['crane', 'mast', 'track', 'pillar', 'train', 'bridge', 'drone']) st[k] = make(S[k]);
+      for (const c of CITY_RASTER_SIGN_COLORS) { st.signV[c] = make(S.signV[c]); st.signH[c] = make(S.signH[c]); }
+      // GG-CITY-RASTER-02 round 2: Drugi brzeg (GLITCH_GULP_Drugi_Brzeg_FINAL)
+      img.far = {};
+      for (const k of ['bridge', 'gate', 'water', 'wall', 'plaza', 'tower']) img.far[k] = make(D.far[k]);
       Promise.all(jobs).then(() => { this.img = img; this.status = 'ready'; this.readyAt = performance.now(); }, () => { this.status = 'failed'; });
     } catch (e) { this.status = 'failed'; }
   },
@@ -8807,6 +8816,81 @@ function cityRasterCanvas(c, w, h) {
   if (!c) c = document.createElement('canvas');
   if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } else c.getContext('2d').clearRect(0, 0, w, h);
   return c;
+}
+
+/** A stage bitmap scaled once to w x h device px (the first call; kept, so a frame blits it 1:1). */
+function cityRasterSprite(key, im, w, h) {
+  w = Math.max(1, Math.round(w)); h = Math.max(1, Math.round(h));
+  const cache = CITY_RASTER.sprites || (CITY_RASTER.sprites = new Map()), k = key + '|' + w + 'x' + h;
+  let c = cache.get(k);
+  if (!c) {
+    c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, w, h);
+    if (cache.size >= 80) cache.clear(); // sizes change with the frame: don't pile up
+    cache.set(k, c);
+  }
+  return c;
+}
+
+/** A seamless tile repeated along one axis (axis 'x': thick = the tile's height, 'y': its width) over `total` device
+ *  px, the tile edges on whole device px so no seam shows; cached like a sprite. */
+function cityRasterStrip(key, im, axis, tileLen, thick, total) {
+  thick = Math.max(1, Math.round(thick)); total = Math.max(1, Math.round(total)); tileLen = Math.max(2, tileLen);
+  const cache = CITY_RASTER.sprites || (CITY_RASTER.sprites = new Map()), k = key + '|' + axis + thick + 'x' + total + '|' + Math.round(tileLen * 8);
+  let c = cache.get(k);
+  if (!c) {
+    const x = axis === 'x';
+    c = document.createElement('canvas'); c.width = x ? total : thick; c.height = x ? thick : total;
+    const g = c.getContext('2d'); g.imageSmoothingQuality = 'high';
+    for (let i = 0, a = 0; a < total; i++) {
+      const b = Math.min(total, Math.round((i + 1) * tileLen));
+      if (b > a) { if (x) g.drawImage(im, a, 0, b - a, thick); else g.drawImage(im, 0, a, thick, b - a); }
+      a = b;
+    }
+    if (cache.size >= 80) cache.clear();
+    cache.set(k, c);
+  }
+  return c;
+}
+
+/** Draws a stage bitmap scaled to w x h css px at x, y (a sprite at device resolution, blitted 1:1). */
+function cityRasterBlit(ctx, D, key, im, x, y, w, h) {
+  const s = cityRasterSprite(key, im, w * D, h * D);
+  ctx.drawImage(s, x, y, s.width / D, s.height / D);
+}
+
+/** The facade's real wall in each type's floor bitmap, source px of its 160 (the columns at least 80% solid; meta.art also counts
+ *  the soft neon edge): where a sign's brackets or a sky bridge's end touch. Checked against the bitmaps by qa/cityraster1.mjs. */
+const CITY_RASTER_WALL = { '01': [19, 146], '02': [20, 138], '03': [16, 148], '04': [18, 138], '05': [19, 143], '06': [26, 135], '07': [15, 147], '08': [25, 136], '09': [15, 137], '10': [21, 135] };
+/** The front of the types whose window facade is not their whole wall (a slim pillar or a slab on the left): where a horizontal sign
+ *  is centred -- on the windows, not on the pillar. */
+const CITY_RASTER_FRONT = { '01': [52, 146], '03': [42, 148], '04': [38, 131], '09': [40, 137] };
+
+/** A painted building of type `id` (roof + floor x n + base): its facade (m.art) `bw` css px wide -- as wide as the Canvas
+ *  building --, centred on cx, about `fullH` tall in whole floors, standing on `ground`; `state` 'built', 'ghost' or
+ *  'building' (`frac` of it up: the base, then floor by floor, the roof last). Shared by both sectors. */
+function cityRasterBuilding(s, id, cx, bw, fullH, ground, state, frac) {
+  const m = CITY_RASTER_META.mod[id];
+  // the painted facade (m.art) is as wide as the Canvas building; height in whole floors
+  let k = bw / (m.art[1] - m.art[0]);
+  let n = Math.round((fullH / k - m.roof - m.base) / m.floor);
+  if (n < 0) { n = 0; k = Math.min(k, fullH / (m.roof + m.base)); }
+  const H = (m.roof + n * m.floor + m.base) * k;
+  const b = {
+    s, id, m, k, n, cx, state, col: CITY_PALETTE[s.buildRank % CITY_PALETTE.length],
+    x: cx - (m.art[0] + m.art[1]) / 2 * k, W: m.w * k, H, top: ground - H,
+    artL: cx - (m.art[1] - m.art[0]) / 2 * k, artR: cx + (m.art[1] - m.art[0]) / 2 * k,
+    bodyTop: ground - (m.base + n * m.floor) * k, floorH: m.floor * k, segs: n + 2
+  };
+  b.wallL = b.x + CITY_RASTER_WALL[id][0] * k; b.wallR = b.x + CITY_RASTER_WALL[id][1] * k;
+  const front = CITY_RASTER_FRONT[id] || CITY_RASTER_WALL[id];
+  b.frontL = b.x + front[0] * k; b.frontR = b.x + front[1] * k;
+  if (state === 'building') {
+    // rising from the street: the base, then floor by floor, the roof last
+    const units = frac * (m.roof + n * m.floor + m.base);
+    b.segs = units < m.base ? 0 : Math.min(n + 1, 1 + Math.floor((units - m.base) / m.floor));
+  }
+  return b;
 }
 
 /** Where everything stands, in css px: the street line, the sky under the
@@ -8846,27 +8930,11 @@ function cityRasterGeom(w, h, progress, opts, D = 1) {
   slots.slice().sort((a, b) => b.h - a.h).forEach(s => {
     const state = s.buildRank < fb ? 'built' : (s.buildRank === fb ? 'building' : 'ghost');
     if (state === 'ghost' && s.buildRank > fb + ghostN) return;
-    const id = CITY_RASTER_TYPES[s.buildRank % CITY_PALETTE.length][s.roof], m = M.mod[id];
+    const id = CITY_RASTER_TYPES[s.buildRank % CITY_PALETTE.length][s.roof];
     const bw = slotW * s.w * 1.25, fullH = s.h * (ground - skyTop - pad);
-    // the painted facade (m.art) is as wide as the Canvas building; height in whole floors
-    let k = bw / (m.art[1] - m.art[0]);
-    let n = Math.round((fullH / k - m.roof - m.base) / m.floor);
-    if (n < 0) { n = 0; k = Math.min(k, fullH / (m.roof + m.base)); }
-    const H = (m.roof + n * m.floor + m.base) * k, cx = s.x * w;
-    const b = {
-      s, id, m, k, n, cx, state, col: CITY_PALETTE[s.buildRank % CITY_PALETTE.length],
-      x: cx - (m.art[0] + m.art[1]) / 2 * k, W: m.w * k, H, top: ground - H,
-      artL: cx - (m.art[1] - m.art[0]) / 2 * k, artR: cx + (m.art[1] - m.art[0]) / 2 * k,
-      bodyTop: ground - (m.base + n * m.floor) * k, floorH: m.floor * k, segs: n + 2
-    };
-    if (state === 'building') {
-      // rising from the street: the base, then floor by floor, the roof last
-      const units = frac * (m.roof + n * m.floor + m.base);
-      b.segs = units < m.base ? 0 : Math.min(n + 1, 1 + Math.floor((units - m.base) / m.floor));
-    }
-    list.push(b);
+    list.push(cityRasterBuilding(s, id, s.x * w, bw, fullH, ground, state, frac));
   });
-  return { w, h, sw, ground, skyTop, pad, skyH: ground - skyTop, tiles, tileW, lamps, tower, list, fb, ghostN, mini };
+  return { w, h, D, sw, ground, skyTop, pad, skyH: ground - skyTop, tiles, tileW, lamps, tower, list, fb, ghostN, mini, art: {} };
 }
 
 /** A building's segment edges in device px: [street, base top, floor tops..., roof top]. */
@@ -8973,7 +9041,8 @@ function cityRasterBack(g, D, geo, progress) {
   g.fillStyle = '#04101D'; g.fillRect(0, 0, W, H);
   g.imageSmoothingQuality = 'high';
   const s = geo.ground * D / M.bg.horizon, tw = M.bg.w * s, th = M.bg.h * s;
-  for (let x = W / 2 - tw / 2 - Math.ceil((W / 2 - tw / 2) / tw) * tw; x < W; x += tw) {
+  // (a canvas too short for a street line -- Drugi brzeg's quay over the water can push it under 0 -- has no tiles: tw <= 0 never loops)
+  if (tw >= 1) for (let x = W / 2 - tw / 2 - Math.ceil((W / 2 - tw / 2) / tw) * tw; x < W; x += tw) {
     const x0 = Math.round(x), x1 = Math.round(x + tw);
     g.drawImage(img.bg, x0, 0, x1 - x0, th);
   }
@@ -8981,20 +9050,32 @@ function cityRasterBack(g, D, geo, progress) {
   const top = g.createLinearGradient(0, 0, 0, fadeH);
   top.addColorStop(0, 'rgba(4, 16, 29, 0.9)'); top.addColorStop(1, 'rgba(4, 16, 29, 0)');
   g.fillStyle = top; g.fillRect(0, 0, W, fadeH);
-  const gy = geo.ground * D, glow = g.createRadialGradient(W / 2, gy, 0, W / 2, gy, W * 0.7);
-  glow.addColorStop(0, `rgba(80, 240, 250, ${0.04 + 0.14 * progress})`); glow.addColorStop(1, 'rgba(80, 240, 250, 0)');
+  const gx = geo.glowX == null ? W / 2 : W * geo.glowX; // (Drugi brzeg: the glow over the new bank, as its Canvas sky)
+  const gy = geo.ground * D, glow = g.createRadialGradient(gx, gy, 0, gx, gy, W * 0.7);
+  const ga = geo.glowA || [0.04, 0.14]; // (Drugi brzeg: its Canvas sky's stronger glow, growing with the sector)
+  glow.addColorStop(0, `rgba(80, 240, 250, ${ga[0] + ga[1] * progress})`); glow.addColorStop(1, 'rgba(80, 240, 250, 0)');
   g.fillStyle = glow; g.fillRect(0, 0, W, gy);
 }
 
 /** The monorail's height: a little over a quarter of the sky. */
 const cityRasterRailY = (geo) => geo.ground - geo.skyH * 0.28;
 
+/** One sky bridge on the still layer: its ends go a little into both walls (the buildings are drawn over them), or -- `front`, over a
+ *  misty next building's shape -- it is cut to the gap. Lit: the same picture laid over once more as light. */
+function cityRasterBridge(g, D, q, alpha, front = false) {
+  const BR = CITY_RASTER_META.stage.bridge, e = front ? 0 : 2, x = Math.round((q.x0 - e) * D), x1 = Math.round((q.x1 + e) * D), h = Math.max(2, Math.round(q.bh * D)), y = Math.round(q.y * D);
+  const strip = cityRasterStrip('bridge', CITY_RASTER.img.stage.bridge, 'x', h * BR.w / BR.h, h, x1 - x);
+  g.globalAlpha = alpha; g.drawImage(strip, x, y);
+  g.globalCompositeOperation = 'lighter'; g.globalAlpha = alpha * 0.6; g.drawImage(strip, x, y);
+  g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
+}
+
 /** The layer in front of the sky effects: the waterfront (dimmed until the
  *  streets light up, stage 2) and the quay under it, the tower (a misty silhouette
- *  until LVL 6), the monorail's track behind the buildings (stage 4), the
+ *  until LVL 6), the monorail's track and the sky bridges behind the buildings (stage 4), the
  *  next 2 buildings as misty silhouettes, the standing ones, the one rising, and --
  *  from stage 2 -- the lamps in front of it all. Device px. */
-function cityRasterFront(g, D, geo, l2, l6, l4) {
+function cityRasterFront(g, D, geo, l2, l6, l4, art, bridges) {
   const M = CITY_RASTER_META, WF = M.waterfront, img = CITY_RASTER.img, W = g.canvas.width, H = g.canvas.height;
   g.imageSmoothingQuality = 'high';
   const s = geo.sw * D, wy = Math.round(geo.ground * D - WF.pavementTop * s), wh = WF.h * s;
@@ -9016,13 +9097,25 @@ function cityRasterFront(g, D, geo, l2, l6, l4) {
   if (l6 < 1) cityRasterSilhouette(g, 'tower', (tg) => tg.drawImage(img.tower, 0, 0, tw, th), tx, ty, tw, th, 0.5 * (1 - l6), { minLum: 120, closeR: Math.max(2, Math.round(tw * 0.02)), band: [(T.core.y - T.y) * D - 0.1 * th, (T.core.y - T.y) * D + 0.09 * th] });
   if (l6 > 0) { g.globalAlpha = l6; g.drawImage(img.tower, tx, ty, tw, th); g.globalAlpha = 1; }
   if (l4 > 0) {
-    // the monorail's track: a dark beam on slim pylons, a dim light strip, behind the buildings
-    const ry = cityRasterRailY(geo) * D, gy = geo.ground * D, bh = Math.max(2, 3 * D);
+    // the monorail's track (Paczka B): the girder tiled sideways on pillars cut in 3 slices (head / trunk / foot), behind the buildings
+    const TK = M.stage.track, PL = M.stage.pillar, st = img.stage, ry = cityRasterRailY(geo) * D, gy = geo.ground * D;
+    const hg = Math.max(4, Math.round(clamp(geo.skyH * 0.035, 6, 11) * D)), top = Math.round(ry - 0.22 * hg), tw = hg * TK.w / TK.h;
     g.globalAlpha = l4;
-    g.fillStyle = 'rgba(12, 30, 50, 0.92)';
-    for (let px = 24 * D; px < W; px += 64 * D) g.fillRect(Math.round(px - D), ry + bh, Math.max(1, Math.round(2 * D)), gy - ry - bh);
-    g.fillStyle = 'rgba(14, 36, 58, 0.95)'; g.fillRect(0, ry, W, bh);
-    g.fillStyle = 'rgba(80, 240, 250, 0.3)'; g.fillRect(0, ry + bh - Math.max(1, Math.round(D * 0.8)), W, Math.max(1, Math.round(D * 0.8)));
+    const pw = Math.round(hg * 1.5), f0 = pw / PL.w, py0 = top + Math.round(hg * 0.97), ph = Math.round(gy) - py0;
+    if (ph > 4) {
+      // (a pillar shorter than its head + foot is scaled down as a whole)
+      const f = Math.min(f0, ph / (PL.head + PL.h - PL.foot)), w2 = Math.max(1, Math.round(PL.w * f)), hh = Math.round(PL.head * f), fh = Math.round((PL.h - PL.foot) * f), th = Math.max(0, ph - hh - fh);
+      for (let px = 24 * D; px < W; px += 64 * D) {
+        const x = Math.round(px - w2 / 2);
+        g.drawImage(st.pillar, 0, 0, PL.w, PL.head, x, py0, w2, hh);
+        if (th > 0) g.drawImage(st.pillar, 0, PL.head, PL.w, PL.foot - PL.head, x, py0 + hh, w2, th);
+        g.drawImage(st.pillar, 0, PL.foot, PL.w, PL.h - PL.foot, x, py0 + hh + th, w2, fh);
+        art.pillars = (art.pillars || 0) + 1;
+      }
+    }
+    for (let i = 0, a = 0; a < W; i++) { const b = Math.round((i + 1) * tw); if (b > a) g.drawImage(st.track, a, top, b - a, hg); a = Math.max(b, a + 1); art.track = (art.track || 0) + 1; }
+    // the sky bridges, behind the buildings
+    bridges.forEach(q => cityRasterBridge(g, D, q, l4));
     g.globalAlpha = 1;
   }
   geo.list.forEach(b => {
@@ -9030,6 +9123,8 @@ function cityRasterFront(g, D, geo, l2, l6, l4) {
     if (b.state !== 'built') cityRasterSilhouette(g, 'b' + b.s.buildRank + '.' + b.n, (tg) => cityRasterSegs(tg, b, dev, b.n + 2, -dev.xd, -top), dev.xd, top, dev.wd, hh, 0.5);
     if (b.state !== 'ghost') cityRasterSegs(g, b, dev, b.segs);
   });
+  // (a misty next building is only a shape in the fog: the link in its gap stays in front of it)
+  if (l4 > 0) bridges.forEach(q => { if (q.misty) cityRasterBridge(g, D, q, l4, true); });
   if (l2 > 0) {
     // the lamp heads, cut from the waterfront, stand in front of the buildings once the streets are lit
     g.globalAlpha = l2;
@@ -9050,86 +9145,145 @@ function cityRasterLayers(canvas, D, geo, progress, l2, l6, l4) {
   let L = hub ? CITY_RASTER.cache : null;
   if (L && L.canvas === canvas && L.key === key) return L;
   const prev = hub ? CITY_RASTER.cache : CITY_RASTER.scratch;
-  L = { canvas, key, back: cityRasterCanvas(prev && prev.back, W, H), front: cityRasterCanvas(prev && prev.front, W, H) };
+  L = { canvas, key, back: cityRasterCanvas(prev && prev.back, W, H), front: cityRasterCanvas(prev && prev.front, W, H), art: {} };
   cityRasterBack(L.back.getContext('2d'), D, geo, progress);
-  cityRasterFront(L.front.getContext('2d'), D, geo, l2, l6, l4);
+  const blocks = [cityRasterTowerBox(geo.tower, 0.16)];
+  L.bridges = l4 > 0 ? cityRasterBridgePlan(geo, blocks) : [];
+  L.signs = cityRasterSignPlan(geo, blocks, L.bridges);
+  cityRasterFront(L.front.getContext('2d'), D, geo, l2, l6, l4, L.art, L.bridges);
   if (hub) CITY_RASTER.cache = L; else CITY_RASTER.scratch = L;
   return L;
 }
 
-/** Stage 3: neon signs on the standing buildings -- a blade on every third,
- *  a lit band under the roof on the wide ones (soft light, palette colors). */
-function cityRasterSigns(ctx, geo, t, signs) {
-  if (!(signs > 0)) return;
-  geo.list.forEach(b => {
-    if (b.state !== 'built' || b.H < 36) return;
-    const s = b.s, sc = CITY_PALETTE[(s.buildRank + 2) % CITY_PALETTE.length], aw = b.artR - b.artL;
-    const flicker = Math.sin(t * 9 + s.seed) > -0.93 ? 1 : 0.35;
-    ctx.globalAlpha = signs * flicker;
-    if (s.buildRank % 3 === 1) {
-      const sw = Math.max(2.5, aw * 0.15), sh = Math.min((b.bodyTop - (geo.ground - b.m.base * b.k)) * 0.5, sw * 5.5);
-      if (sh < sw * 2) return;
-      const sx = b.artR - sw * 0.55, sy = b.bodyTop + b.floorH * 0.5;
-      roundRectPath(ctx, sx - 2, sy - 2, sw + 4, sh + 4, (sw + 4) / 2); ctx.fillStyle = rgbaColor(sc, 0.22); ctx.fill();
-      roundRectPath(ctx, sx, sy, sw, sh, sw / 2); ctx.fillStyle = sc; ctx.fill();
-      ctx.fillStyle = 'rgba(4, 16, 29, 0.55)';
-      for (let yy = sy + sw * 0.6; yy < sy + sh - sw * 0.6; yy += Math.max(3, sw * 0.9)) ctx.fillRect(sx + sw * 0.3, yy, sw * 0.4, Math.max(0.8, sw * 0.25));
-    } else if (s.buildRank % 3 === 2 && aw > 14) {
-      const bw = aw * 0.64, bh = Math.max(2.5, b.floorH * 0.55), bx = b.cx - bw / 2, by = b.bodyTop + b.floorH * 0.2;
-      roundRectPath(ctx, bx - 2, by - 2, bw + 4, bh + 4, (bh + 4) / 2); ctx.fillStyle = rgbaColor(sc, 0.2); ctx.fill();
-      roundRectPath(ctx, bx, by, bw, bh, bh / 2); ctx.fillStyle = shadeColor(sc, -0.45); ctx.fill();
-      ctx.lineWidth = 1; ctx.strokeStyle = sc; ctx.stroke();
-      const dot = (t * 18 + s.seed) % Math.max(1, bw - bh);
-      ctx.fillStyle = '#ffffff'; roundRectPath(ctx, bx + dot, by + bh * 0.3, bh, bh * 0.4, bh * 0.2); ctx.fill();
+/** Where a building is in the picture (its wall and the roof's overhang, from its full height down): what a sign or a sky bridge
+ *  must keep clear of. A rising or a misty building counts in full -- nothing moves when it is done. */
+const cityRasterBox = (b) => ({ l: b.wallL - 8 * b.k, r: b.wallR + 8 * b.k, t: b.top });
+/** The two towers as blocks: the Core tower's body (the Centrum), the Shore Tower (Drugi brzeg). */
+const cityRasterTowerBox = (T, share) => ({ l: T.x + T.w * (0.5 - share), r: T.x + T.w * (0.5 + share), t: T.y });
+
+/** Stage 3's signs, placed (once per still layer): every third standing building has a vertical pill outside its wall -- the brackets
+ *  (the sprite's px 3 of 94) on the right wall, or mirrored on the left one, where it lies on no other building --, every third a
+ *  horizontal band under the roof, centred on its window facade, as wide as what is seen of it allows. A building with no room for its kind
+ *  tries the other one, then has none. A gap with a sky bridge
+ *  (`links`) is the bridge's; two pills never share a gap. */
+function cityRasterSignPlan(geo, blocks, links = []) {
+  const S = CITY_RASTER_META.stage, plan = [], list = geo.list, boxes = list.map(cityRasterBox);
+  const hits = (l, r, t, b, own) => blocks.some(o => o.l < r && o.r > l && o.t < b) || boxes.some((o, i) => i !== own && o.l < r && o.r > l && o.t < b)
+    || links.some(q => q.x0 < r + 1 && q.x1 > l - 1)
+    || plan.some(q => q.l < r + 14 && q.r > l - 14 && q.y < b + 2 && q.y + q.h > t - 2);
+  const vertical = (b, own) => {
+    const aw = b.artR - b.artL, sw = Math.max(2.5, aw * 0.15), full = Math.min(((geo.ground - b.m.base * b.k) - b.bodyTop) * 0.5, sw * 5.5);
+    if (full < sw * 2) return null;
+    for (const f of [1, 0.8, 0.65]) {
+      const sh = full * f, ww = sh * S.signV.w / S.signV.h, u = ww / S.signV.w, y = b.bodyTop + b.floorH * 0.5;
+      if (sh < 12 && f < 1) break;
+      // (the solid sprite: brackets from px 3, the pill to px 77; a hair of the bracket sits in the wall)
+      const right = { l: b.wallR - 0.5, r: b.wallR + 74.5 * u }, left = { l: b.wallL - 74.5 * u, r: b.wallL + 0.5 };
+      if (right.r < geo.w - 1 && !hits(right.l + 1, right.r, y, y + sh, own)) return { kind: 'V', x: b.wallR - 0.5 - 3 * u, y, w: ww, h: sh, flip: false, l: right.l, r: right.r };
+      if (left.l > 1 && !hits(left.l, left.r - 1, y, y + sh, own)) return { kind: 'V', x: b.wallL + 0.5 - 91 * u, y, w: ww, h: sh, flip: true, l: left.l, r: left.r };
     }
+    return null;
+  };
+  const horizontal = (b, own) => {
+    if (b.artR - b.artL <= 14) return null;
+    // what is seen of the wall under the roof: the buildings drawn later stand in front
+    const c = (b.frontL + b.frontR) / 2, y = b.bodyTop + b.floorH * 0.2, most = (b.frontR - b.frontL) * 0.76;
+    let half = most / 2;
+    const bot = y + most * S.signH.h / S.signH.w;
+    for (let i = own + 1; i < list.length; i++) { const o = boxes[i]; if (o.t < bot && o.l < c + half + 1 && o.r > c - half - 1) half = Math.min(half, o.r <= c ? c - o.r - 1 : o.l >= c ? o.l - c - 1 : 0); }
+    if (half * 2 < Math.max(9, most * 0.6)) return null;
+    // (the sprite's solid part is px 12..206 of 220: centred on it)
+    const w = half * 2 * S.signH.w / 194, h = w * S.signH.h / S.signH.w;
+    return { kind: 'H', x: c - w * 109 / 220, y, w, h, l: c - half, r: c + half };
+  };
+  list.forEach((b, own) => {
+    if (b.state !== 'built' || b.H < 36) return;
+    const r = b.s.buildRank % 3;
+    if (!r) return;
+    const q = r === 1 ? vertical(b, own) || horizontal(b, own) : horizontal(b, own) || vertical(b, own);
+    if (q) plan.push(Object.assign(q, { seed: b.s.seed, name: CITY_RASTER_SIGN_COLORS[(b.s.buildRank + 2) % CITY_PALETTE.length] }));
+  });
+  return plan;
+}
+
+/** A bitmap mirrored left-right (made once, kept). */
+function cityRasterFlip(key, im) {
+  const cache = CITY_RASTER.flips || (CITY_RASTER.flips = new Map());
+  let c = cache.get(key);
+  if (!c) {
+    c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
+    const g = c.getContext('2d'); g.translate(c.width, 0); g.scale(-1, 1); g.drawImage(im, 0, 0);
+    cache.set(key, c);
+  }
+  return c;
+}
+
+/** Stage 3: the planned neon signs (cityRasterSignPlan()), each with its flicker. */
+function cityRasterSigns(ctx, geo, t, signs, plan) {
+  if (!(signs > 0)) return;
+  const st = CITY_RASTER.img.stage, D = geo.D;
+  let nv = 0, nh = 0;
+  plan.forEach(q => {
+    ctx.globalAlpha = signs * (Math.sin(t * 9 + q.seed) > -0.93 ? 1 : 0.35);
+    if (q.kind === 'V') { const im = st.signV[q.name]; cityRasterBlit(ctx, D, (q.flip ? 'sf' : 'sv') + q.name, q.flip ? cityRasterFlip('sv' + q.name, im) : im, q.x, q.y, q.w, q.h); nv++; }
+    else { cityRasterBlit(ctx, D, 'sh' + q.name, st.signH[q.name], q.x, q.y, q.w, q.h); nh++; }
   });
   ctx.globalAlpha = 1;
+  geo.art.signsV = nv; geo.art.signsH = nh;
 }
 
-/** Stage 4: sky bridges between towers (the monorail: cityRasterFront() + cityRasterTrain()). */
-function cityRasterBridges(ctx, geo, t, bridges) {
-  if (!(bridges > 0)) return;
-  const { ground } = geo;
-  ctx.globalAlpha = bridges;
-  const standing = geo.list.filter(b => b.state === 'built').sort((a, b) => a.cx - b.cx);
-  let made = 0;
-  for (let i = 0; i + 2 < standing.length && made < 3; i++) {
-    const A = standing[i], B = standing[i + 2], mid = standing[i + 1];
-    const bh = Math.max(3, Math.min(A.floorH, B.floorH) * 0.6);
-    const y = Math.max(A.bodyTop, B.bodyTop) + Math.max(A.floorH, B.floorH) * 1.2;
-    if (y > ground - 30 || mid.top < y + 6) continue;
-    const x0 = A.artR - 1, x1 = B.artL + 1;
-    if (x1 - x0 < 6) continue;
-    ctx.fillStyle = rgbaColor(A.col, 0.16); ctx.fillRect(x0, y - 1.5, x1 - x0, bh + 3);
-    const glass = ctx.createLinearGradient(0, y, 0, y + bh);
-    glass.addColorStop(0, 'rgba(26, 52, 78, 0.95)'); glass.addColorStop(1, 'rgba(8, 22, 38, 0.95)');
-    ctx.fillStyle = glass; ctx.fillRect(x0, y, x1 - x0, bh);
-    ctx.fillStyle = rgbaColor(A.col, 0.85); ctx.fillRect(x0, y, x1 - x0, 1); ctx.fillRect(x0, y + bh - 1, x1 - x0, 1);
-    const p = ((t * 0.35 + i * 0.3) % 1) * (x1 - x0 - 4);
-    ctx.fillStyle = 'rgba(255, 244, 214, 0.9)'; ctx.fillRect(x0 + 2 + p, y + bh * 0.35, 2.5, Math.max(1, bh * 0.3));
-    made++;
-    i++;
+/** Stage 4's sky bridges, placed (once per still layer): glass links in up to 3 gaps, each from one standing tower's wall to the wall
+ *  of the next tower that rises above it, over the lower roofs between -- where the gap is wide enough to see it and at another height
+ *  than the monorail; a tall gap has two, one over the other. They are drawn behind the buildings (cityRasterFront()). */
+function cityRasterBridgePlan(geo, blocks) {
+  const all = geo.list, boxes = all.map(cityRasterBox), st = all.filter(b => b.state === 'built').sort((a, b) => a.cx - b.cx), found = [];
+  const rail = cityRasterRailY(geo);
+  for (let i = 0; i < st.length; i++) for (let j = i + 1; j < st.length; j++) {
+    const A = st[i], B = st[j], x0 = A.wallR, x1 = B.wallL, span = x1 - x0;
+    if (span > geo.w * 0.34) break;
+    if (span < 13) continue;
+    const bh = clamp(Math.min(A.floorH, B.floorH) * 0.9, 8, 12);
+    const top = Math.max(A.bodyTop + A.floorH * 0.6, B.bodyTop + B.floorH * 0.6);
+    let low = geo.ground - 26, misty = 0;
+    // (a misty next building is only a shape in the fog: one clear of it goes first)
+    boxes.forEach((o, q) => { if (all[q].state === 'ghost') { if (o.l < x1 && o.r > x0 && o.t < low) misty = 1; } else if (all[q] !== A && all[q] !== B && o.l < x1 - 1 && o.r > x0 + 1) low = Math.min(low, o.t - 3); });
+    blocks.forEach(o => { if (o.l < x1 && o.r > x0) low = Math.min(low, o.t - 3); });
+    const free = [];
+    for (let y = top; y + bh <= low; y += 2) {
+      if (y < rail + 12 && y + bh > rail - 13) continue;
+      free.push(y);
+    }
+    // (one link a little over the middle of the free heights, or two a good way apart)
+    const a = free[Math.floor(free.length * 0.2)], two = free.filter(y => y >= a + bh * 2.2);
+    if (free.length) found.push({ x0, x1, ys: two.length ? [a, two[Math.floor(two.length * 0.5)]] : [free[Math.floor(free.length * 0.4)]], bh, misty, score: Math.min(span, 60) - misty * 30, k: i * 0.3 });
   }
-  ctx.globalAlpha = 1;
+  const gaps = [];
+  found.sort((a, b) => b.score - a.score).forEach(q => { if (gaps.length < 3 && !gaps.some(p => p.x0 < q.x1 + geo.w * 0.03 && p.x1 > q.x0 - geo.w * 0.03)) gaps.push(q); });
+  return gaps.flatMap(q => q.ys.map((y, n) => ({ x0: q.x0, x1: q.x1, y, bh: q.bh, misty: q.misty, k: q.k + n * 0.5 })));
 }
 
-/** Stage 4's monorail train on its track (cityRasterFront()): drawn before
- *  the still front layer, so it runs behind the buildings, seen between them. */
+/** Stage 4: a light running along each sky bridge (the bridges are in the still layer, behind the buildings). */
+function cityRasterBridges(ctx, geo, t, bridges, plan) {
+  if (!(bridges > 0)) return;
+  ctx.globalAlpha = bridges;
+  ctx.fillStyle = 'rgba(255, 244, 214, 0.9)';
+  plan.forEach(q => { const pp = ((t * 0.35 + q.k) % 1) * (q.x1 - q.x0 - 4); ctx.fillRect(q.x0 + 1 + pp, q.y + q.bh * 0.46, 2.5, Math.max(1, q.bh * 0.12)); });
+  ctx.globalAlpha = 1;
+  geo.art.bridges = plan.length;
+}
+
+/** Stage 4's monorail train on its track (cityRasterFront()): the painted three-car set (Paczka B), nose to the right,
+ *  drawn before the still front layer, so it runs behind the buildings, seen between them. */
 function cityRasterTrain(ctx, geo, t, rail) {
   if (!(rail > 0)) return;
-  const { w, mini } = geo, railY = cityRasterRailY(geo);
+  const { w, mini, D } = geo, railY = cityRasterRailY(geo), S = CITY_RASTER_META.stage.train;
   ctx.globalAlpha = rail;
-  const trainLen = Math.min(54, w * 0.22), period = (w + trainLen) / 70 + 2.5;
+  const trainLen = Math.min(54, w * 0.22), period = (w + trainLen) / 70 + 2.5, th = trainLen * S.h / S.w;
   const tx = mini ? w * 0.55 : ((t % period) * 70) - trainLen;
-  for (let k = 0; k < 3; k++) {
-    const cx0 = tx + k * (trainLen / 3), cw = trainLen / 3 - 2;
-    if (cx0 + cw < 0 || cx0 > w) continue;
-    roundRectPath(ctx, cx0 - 1, railY - 6, cw + 2, 8, 3.5); ctx.fillStyle = 'rgba(80, 240, 250, 0.12)'; ctx.fill();
-    roundRectPath(ctx, cx0, railY - 5, cw, 5.5, 2.5); ctx.fillStyle = '#123049'; ctx.fill();
-    ctx.fillStyle = 'rgba(155, 246, 255, 0.85)'; ctx.fillRect(cx0 + 2, railY - 3.5, cw - 4, 1.4);
-  }
-  if (!mini) ctx.drawImage(CITY_RASTER.stamp('255, 255, 255'), tx + trainLen - 5, railY - 5.5, 7, 7);
+  cityRasterBlit(ctx, D, 'train', CITY_RASTER.img.stage.train, tx, railY - th + 2.4, trainLen, th);
+  if (!mini) ctx.drawImage(CITY_RASTER.stamp('255, 255, 255'), tx + trainLen - 4.5, railY - th * 0.3 - 2.5, 6, 6); // (the headlight on the nose)
   ctx.globalAlpha = 1;
+  geo.art.train = 1;
 }
 
 /** Stage 2: the lit streets -- a warm glow over every lamp and its pool on
@@ -9164,21 +9318,23 @@ function cityRasterStreet(ctx, geo, t, street) {
 /** Stage 5: drones over the towers, each with a blinking light (clipped under the headline). */
 function cityRasterDrones(ctx, geo, t, beams) {
   if (!(beams > 0) || geo.mini) return;
-  const { w, skyTop, skyH } = geo;
+  const { w, skyTop, skyH, D } = geo, S = CITY_RASTER_META.stage.drone, im = CITY_RASTER.img.stage.drone;
+  const dw = clamp(w * 0.05, 16, 22), dh = dw * S.h / S.w; // (the rotors vanish below ~16 css px)
   ctx.save();
   ctx.beginPath(); ctx.rect(0, skyTop, w, skyH); ctx.clip();
   for (let k = 0; k < 4; k++) {
     const dx = w * (0.15 + 0.7 * (0.5 + 0.5 * Math.sin(t * (0.21 + k * 0.05) + k * 1.7)));
     const dy = skyTop + skyH * (0.18 + 0.22 * (0.5 + 0.5 * Math.sin(t * (0.33 + k * 0.04) + k)));
     ctx.globalAlpha = beams;
-    roundRectPath(ctx, dx - 4, dy - 1, 8, 2.4, 1.2); ctx.fillStyle = 'rgba(150, 190, 220, 0.9)'; ctx.fill();
+    cityRasterBlit(ctx, D, 'drone', im, dx - dw / 2, dy - dh / 2, dw, dh);
     const on = Math.sin(t * 5 + k) > 0;
     ctx.globalCompositeOperation = 'lighter';
     ctx.globalAlpha = beams * (on ? 0.9 : 0.4);
-    ctx.drawImage(CITY_RASTER.stamp(on ? '255, 84, 173' : '80, 240, 250'), dx - 4, dy - 2, 8, 8);
+    ctx.drawImage(CITY_RASTER.stamp(on ? '255, 84, 173' : '80, 240, 250'), dx - 4, dy - dh * 0.32 - 4, 8, 8);
     ctx.globalCompositeOperation = 'source-over';
   }
   ctx.restore();
+  geo.art.drones = 4;
 }
 
 /** Stage 6: the lit Core tower breathes -- a pulsing light on its vortex and a
@@ -9196,35 +9352,40 @@ function cityRasterTowerLive(ctx, geo, t, lit) {
   ctx.restore();
 }
 
-/** The building going up: a lattice tower crane on it (soft gold light, a
- *  swinging hook, a blinking red light); returns the crane's top (the site tag). */
+/** The building going up: a tower crane on it (Paczka B: the painted head on a lattice mast tiled up from what is built so
+ *  far; a swinging hook and a blinking red light stay in code); returns the crane's anchor (the site tag) and its top
+ *  (never above the headline: the head is made smaller where there is no room). */
 function cityRasterCrane(ctx, geo, b, t, builtTop) {
-  const aw = b.artR - b.artL, cx = b.cx, mastFrom = builtTop, cTop = b.top - 10;
-  const mw = Math.max(2, aw * 0.09), jh = mw * 0.9, jL = cx - aw * 0.45, jR = cx + aw * 1.05;
+  const S = CITY_RASTER_META.stage, C = S.crane, st = CITY_RASTER.img.stage, D = geo.D;
+  const aw = b.artR - b.artL, cx = b.cx;
+  let hw = aw * 1.5, hh = hw * C.h / C.w;
+  let hb = Math.min(builtTop - 1, b.top - 4); // the head's foot
+  const room = hb - (geo.skyTop + 1);
+  if (hh > room) { hh = Math.max(4, room); hw = hh * C.w / C.h; }
+  hb = Math.max(hb, geo.skyTop + 1 + hh);
+  const x0 = cx - C.stubX * hw, y0 = hb - C.stubBot * hh;
   ctx.save();
-  ctx.lineCap = 'round';
-  // the glow under the steel
-  ctx.strokeStyle = 'rgba(239, 203, 99, 0.16)'; ctx.lineWidth = mw + 3;
-  ctx.beginPath(); ctx.moveTo(cx, mastFrom); ctx.lineTo(cx, cTop); ctx.moveTo(jL, cTop); ctx.lineTo(jR, cTop); ctx.stroke();
-  ctx.strokeStyle = '#EFCB63'; ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(cx - mw / 2, mastFrom); ctx.lineTo(cx - mw / 2, cTop); ctx.moveTo(cx + mw / 2, mastFrom); ctx.lineTo(cx + mw / 2, cTop);
-  for (let y = mastFrom, k = 0; y - mw * 1.4 > cTop; y -= mw * 1.4, k++) { ctx.moveTo(cx + (k % 2 ? mw : -mw) / 2, y); ctx.lineTo(cx + (k % 2 ? -mw : mw) / 2, y - mw * 1.4); }
-  ctx.moveTo(jL, cTop); ctx.lineTo(jR, cTop); ctx.moveTo(jL, cTop + jh); ctx.lineTo(jR, cTop + jh);
-  for (let x = jL, k = 0; x + jh * 1.4 < jR; x += jh * 1.4, k++) { ctx.moveTo(x, cTop + (k % 2 ? jh : 0)); ctx.lineTo(x + jh * 1.4, cTop + (k % 2 ? 0 : jh)); }
-  ctx.moveTo(cx, cTop); ctx.lineTo(cx, cTop - mw * 1.6); ctx.lineTo(jR, cTop); ctx.moveTo(cx, cTop - mw * 1.6); ctx.lineTo(jL, cTop);
-  ctx.stroke();
-  // counterweight, cable and hook
-  ctx.fillStyle = '#5b4a22'; ctx.fillRect(jL, cTop + jh, Math.max(3, aw * 0.18), Math.max(2, jh * 1.4));
-  const hx = cx + aw * 0.95, hookY = cTop + jh + 6 + 4 * Math.sin(t * 2);
-  ctx.strokeStyle = 'rgba(239, 203, 99, 0.8)'; ctx.beginPath(); ctx.moveTo(hx, cTop + jh); ctx.lineTo(hx, hookY); ctx.stroke();
-  roundRectPath(ctx, hx - 2, hookY, 4, 3, 1); ctx.fillStyle = '#EFCB63'; ctx.fill();
+  // the mast: the lattice tile repeated from the head's foot down to the built part, at the head's scale
+  const mw = hw * S.mast.w / C.w, mt = hw * S.mast.h / C.w, my = hb - 0.06 * hh, L = builtTop - my;
+  if (L > 1) {
+    const strip = cityRasterStrip('mast', st.mast, 'y', mt * D, mw * D, L * D);
+    ctx.drawImage(strip, cx - mw / 2, my, strip.width / D, strip.height / D);
+  }
+  cityRasterBlit(ctx, D, 'crane', st.crane, x0, y0, hw, hh);
+  // the cable and the hook swing under the jib
+  const hx = x0 + (C.stubX + (C.tipX - C.stubX) * 0.78) * hw, jy = y0 + C.jibBot * hh;
+  const hookY = jy + Math.max(4, hh * 0.45) + Math.max(2, hh * 0.18) * Math.sin(t * 2), u = Math.max(1, hh / 11);
+  ctx.strokeStyle = 'rgba(239, 203, 99, 0.8)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(hx, jy); ctx.lineTo(hx, hookY); ctx.stroke();
+  roundRectPath(ctx, hx - 2 * u, hookY, 4 * u, 3 * u, u); ctx.fillStyle = '#EFCB63'; ctx.fill();
   if (Math.sin(t * 6) > 0) {
     ctx.globalCompositeOperation = 'lighter';
-    ctx.drawImage(CITY_RASTER.stamp('255, 56, 96'), cx - 5, cTop - mw * 1.6 - 7, 10, 10);
+    const r = Math.max(5, hh * 0.45);
+    ctx.drawImage(CITY_RASTER.stamp('255, 56, 96'), x0 + C.apexX * hw - r, y0 + C.apexY * hh - r, r * 2, r * 2);
   }
   ctx.restore();
-  return { x: cx, y: cTop };
+  geo.art.crane = 1;
+  return { x: cx, y: y0 + 0.38 * hh, top: y0 };
 }
 
 /** A stage just reached on the painted city: the street flash and the light
@@ -9284,7 +9445,7 @@ function drawCityRasterScene(canvas, c, progress, t, opts, fade = 1) {
   cityRasterTrain(ctx, geo, t, layer(4));
   blit(L.front);
   cityRasterTowerLive(ctx, geo, t, stage >= 6 ? layer(6) : 0);
-  cityRasterSigns(ctx, geo, t, layer(3));
+  cityRasterSigns(ctx, geo, t, layer(3), L.signs);
   let skyline = stage >= 6 ? geo.tower.y : ground;
   let site = null;
   geo.list.forEach(b => {
@@ -9293,16 +9454,17 @@ function drawCityRasterScene(canvas, c, progress, t, opts, fade = 1) {
       // the mast stands on what is built so far (the street before the base is up)
       const e = cityRasterEdges(b, D, ground).e;
       site = cityRasterCrane(ctx, geo, b, t, e[Math.min(b.segs, e.length - 1)] / D);
-      skyline = Math.min(skyline, site.y - 2);
+      skyline = Math.min(skyline, site.top);
     }
   });
-  cityRasterBridges(ctx, geo, t, layer(4));
+  cityRasterBridges(ctx, geo, t, layer(4), L.bridges);
   cityRasterDrones(ctx, geo, t, layer(5));
   cityRasterStreet(ctx, geo, t, layer(2));
   canvas.__siteLabel = null;
   // (a tag that has no sky over the crane sits on the promenade, clear of the sector switch under it)
   if (site && opts.siteLabel && !opts.noSiteTag && !reveal) drawCitySiteTag(canvas, ctx, w, Math.min(ground, h - (opts.floor || 0)) - 12, site, t, opts);
   canvas.__skyline = { top: skyline, skyTop, stage }; // (QA: the tallest building / crane vs the headline)
+  canvas.__stageArt = Object.assign({}, L.art, geo.art); // (QA: how many painted stage bitmaps this frame drew, by kind)
   canvas.__silhouettes = { next: geo.list.filter(b => b.state === 'ghost').length, tower: stage >= 6 ? 'solid' : 'silhouette', sw: geo.sw * D }; // (QA: the misty next buildings, the tower, the waterfront's device px per source px)
   if (reveal) cityRasterReveal(ctx, w, h, ground, skyTop, reveal);
   canvas.__reveal = reveal ? reveal.level : 0;
@@ -9528,15 +9690,515 @@ function shoreLayout() {
   return shoreLayout.cache;
 }
 
-/** CITY-2: the Drugi brzeg panorama, seen from the side like the Centrum and
- *  drawn with the same parts (sky, far skyline, drawCityBuilding(), crane,
- *  street, reveal): the Centrum's last blocks and its Core tower on the
- *  left, the river and its bridge, the new bank on the right. `progress` is
- *  0..1 of the sector (cityShoreProgress(): 0 = the empty site at LVL 6,
- *  one sixth per level, 1 = LVL 12). opts as drawCityScene()'s, plus
- *  centerDone (the Centrum's Core tower lit) and locked (before LVL 6:
- *  only the plan -- no crane, nothing rising). */
+/* ------------- GG-CITY-RASTER-02 (round 2): the painted Drugi brzeg -------------
+ * Drugi brzeg (LVL 7-12) painted like the Centrum, from the same module: the sky background (GLITCH_GULP_Core_City_Asset_Pack_v1),
+ * the Centrum's last blocks and Core tower on the near bank behind its waterfront (GLITCH_GULP_Nabrzeze_FINAL), the plots' buildings
+ * from the 10 module types rising under the crane (GLITCH_GULP_Core_City_Paczka_B_FINAL) and, from GLITCH_GULP_Drugi_Brzeg_FINAL,
+ * the water, the quay wall along both banks, the bridge and its bridgehead gate (LVL 7), the square (LVL 9) with its fountain
+ * (LVL 10, the jets in code) and the Shore Tower (the goal, rising over LVL 11 -> 12, its lantern alive at LVL 12). Same data and
+ * frame as the Canvas sector (drawShoreSceneCanvas(): SHORE_PLOTS / SHORE_CENTER_EDGE / SHORE_GEO / SHORE_BUILT, the quay over
+ * water at least opts.floor tall, skyTop, the reveal); the still parts are composed once per size and state into two layers
+ * of their own (CITY_RASTER.shore -- switching sectors rebuilds nothing), a frame blits them and draws what moves. Looks only. */
+
+/** The painted type of each plot and each of the Centrum's edge blocks: the Centrum's rule (CITY_RASTER_TYPES[color][roof]),
+ *  the other type of the same color where the neighbour on its left already shows that one. */
+function shoreRasterTypes() {
+  if (shoreRasterTypes.cache) return shoreRasterTypes.cache;
+  const { plots, edge } = shoreLayout();
+  const pick = (list) => {
+    const out = new Map();
+    let prev = null;
+    list.slice().sort((a, b) => a.x - b.x).forEach(s => {
+      const row = CITY_RASTER_TYPES[s.buildRank % CITY_PALETTE.length];
+      let id = row[s.roof];
+      if (id === prev) id = row.find(x => x !== id) || id;
+      out.set(s, id);
+      prev = id;
+    });
+    return out;
+  };
+  shoreRasterTypes.cache = { plots: pick(plots), edge: pick(edge) };
+  return shoreRasterTypes.cache;
+}
+
+/** The new bank glows brighter as it grows (SHORE_WINDOW_STAGE, as the Canvas sector's lit windows): a light night veil
+ *  over its buildings per window stage (6 = LVL 12: none) -- light, so LVL 7 reads as well as the Centrum. */
+const SHORE_RASTER_VEIL = [0.2, 0.2, 0.18, 0.12, 0.08, 0.04, 0];
+/** The city's lights on the water: how much of the dark over the water is left at each level reached (6 .. 12). */
+const SHORE_RASTER_DEEP = { 6: 1, 7: 0.94, 8: 0.86, 9: 0.82, 10: 0.78, 11: 0.74, 12: 0.7 };
+
+/** Where the bridge's roadway lights run: this share down its deck band (railing top .. deck foot). */
+const SHORE_RASTER_ROAD = 0.66;
+
+/** Where everything stands on the painted Drugi brzeg, in css px (the Canvas sector's frame and numbers). */
+function shoreRasterGeom(w, h, progress, opts, D = 1) {
+  const M = CITY_RASTER_META, F = M.far, WF = M.waterfront, G = SHORE_GEO, mini = !!opts.mini, locked = !!opts.locked;
+  const { plots, edge } = shoreLayout(), types = shoreRasterTypes();
+  // the quay (as tall as the Canvas street) over the water -- at least opts.floor: the sector switch rides on the water
+  const streetH = mini ? 4 : 10, waterH = mini ? 5 : Math.max(22, Math.round(opts.floor || 0));
+  const ground = h - streetH - waterH, waterY = ground + streetH;
+  const skyTop = clamp(opts.skyTop || (mini ? 2 : 14), mini ? 2 : 14, ground - 10);
+  const pad = opts.skyTop ? 12 : 0, skyH = ground - skyTop;
+  // (a very short panorama gives up the gap under the headline rather than flatten the buildings to nothing)
+  // (and never below 1 px: a canvas too short for a city still draws -- flat -- and never hangs)
+  const room = Math.max(1, skyH - pad, skyH * 0.8), top0 = skyTop + 1, unit = w * 0.042;
+  const rL = G.riverL * w, rR = G.riverR * w;
+  const stage = shoreStageLevel(progress);
+  const ob = progress * (CORE_CITY_TOP - CORE_CITY_CENTER_TOP);
+  const kk = clamp(Math.floor(ob + 1e-9), 0, 6), frac = kk >= 6 ? 0 : ob - kk;
+  const built = locked ? 0 : (kk >= 6 ? SHORE_BUILT[6] : SHORE_BUILT[kk] + frac * (SHORE_BUILT[kk + 1] - SHORE_BUILT[kk]));
+  const towerFrac = locked ? 0 : (kk >= 6 ? 1 : (kk === 5 ? frac : 0));
+  const n = Math.floor(built + 1e-9), ghostN = mini ? 1 : 2;
+  // the plots, back to front by height: standing, the one rising, the next ones as misty silhouettes (before LVL 6: the
+  // first ones, nothing rising)
+  const list = [];
+  plots.slice().sort((a, b) => b.h - a.h).forEach(s => {
+    const state = s.buildRank < n ? 'built' : (!locked && s.buildRank === n && n < SHORE_BUILT[6] ? 'building' : 'ghost');
+    if (state === 'ghost' && s.buildRank > n + (locked ? ghostN - 1 : ghostN)) return;
+    list.push(cityRasterBuilding(s, types.plots.get(s), s.x * w, unit * s.w * 1.25, s.h * room, ground, state, built - n));
+  });
+  const edgeList = edge.slice().sort((a, b) => b.h - a.h).map(s => cityRasterBuilding(s, types.edge.get(s), s.x * w, unit * s.w * 1.25, s.h * room, ground, 'built', 0));
+  // the Centrum's Core tower across the river (as far away as the Canvas one: its top a fifth down the room)
+  const T = M.tower;
+  let cH = room * 0.8, cW = cH * T.w / T.h;
+  if (cW > w * 0.2) { cW = w * 0.2; cH = cW * T.h / T.w; }
+  const cx0 = w * 0.07 - cW / 2;
+  const core = { x: cx0, y: ground - cH, w: cW, h: cH, core: { x: cx0 + T.core[0] / T.w * cW, y: ground - cH + T.core[1] / T.h * cH } };
+  // the waterfront's upper part (trees, lamps, railing) on the near quay, at the Centrum's scale
+  // (no room over the quay -- the canvas too short -- leaves the trees out: sw 0, no tiles)
+  const sw = Math.max(0, Math.min(w / CITY_SLOT_COUNT * CITY_RASTER_WF_PER_SLOT, Math.max(0.02, (h - (opts.skyTop || (mini ? 2 : 14))) * 0.55 / WF.h), (ground - top0) / WF.pavementTop, 1 / Math.max(1, D)));
+  const tileW = WF.w * sw, tiles = [], lamps = [];
+  if (tileW >= 2) for (let x = rL - tileW; x + tileW > 0; x -= tileW) tiles.push(x);
+  tiles.forEach(x0 => WF.lamps.forEach(([lx, ly]) => { const x = x0 + lx * sw; if (x > -8 && x < rL - 2) lamps.push({ x, y: ground - (WF.pavementTop - ly) * sw }); }));
+  // the bridge: its deck from quay to quay (a little onto each), the deck's foot on the ground line, its lamps under the headline
+  const B = F.bridge, xL = rL - w * 0.012, xR = rR + w * 0.012;
+  const kb = Math.max(0.001, Math.min((xR - xL) / (B.span[1] - B.span[0]), (ground + 1 - top0) / B.deck[1]));
+  const bridge = { k: kb, x: (xL + xR) / 2 - (B.span[0] + B.span[1]) / 2 * kb, y: ground + 1 - B.deck[1] * kb, w: B.w * kb, h: B.h * kb };
+  // the bridgehead gate right where the bridge meets the new bank
+  const GT = F.gate;
+  let gw = Math.max(9, w * 0.045), gh = gw * GT.h / GT.w;
+  if (gh > ground + 1 - top0) { gh = Math.max(1, ground + 1 - top0); gw = gh * GT.w / GT.h; }
+  const gate = { x: rR, y: ground + 1 - gh, w: gw, h: gh, k: gw / GT.w };
+  // the square between the two service buildings (plots 7 and 8), widened a little into the gap, never onto their facades
+  const P = F.plaza, p7 = plots[7], p8 = plots[8];
+  const px0 = Math.max((G.plazaL - 0.004) * w, p7.x * w + unit * p7.w * 1.25 / 2 + 1), px1 = Math.min((G.plazaR + 0.004) * w, p8.x * w - unit * p8.w * 1.25 / 2 - 1);
+  let pw = px1 - px0, ph = pw * P.h / P.w;
+  if (ph > ground + 2 - top0) { ph = Math.max(1, ground + 2 - top0); pw = ph * P.w / P.h; }
+  const kp = pw / P.w, plaza = { x: (px0 + px1) / 2 - pw / 2, y: ground + 2 - ph, w: pw, h: ph, k: kp };
+  plaza.bowl = { x: plaza.x + P.bowl[0] * kp, y: plaza.y + P.bowl[1] * kp };
+  // the Shore Tower behind the square: the goal (a silhouette), rising ring by ring over LVL 11 -> 12, then lit
+  const TW = F.tower, th = 0.97 * room, tw = th * TW.w / TW.h, tcx = G.tower * w;
+  const tower = { x: tcx - tw / 2, y: ground - th, w: tw, h: th, cx: tcx, frac: towerFrac,
+    state: locked || kk < 5 ? 'silhouette' : (towerFrac >= 1 ? 'solid' : 'rising'), q: Math.floor(towerFrac * 12 + 1e-9) / 12,
+    lantern: { x: tcx - tw / 2 + TW.lantern[0] / TW.w * tw, y: ground - th + TW.lantern[1] / TW.h * th } };
+  return { w, h, D, mini, locked, stage, ground, waterY, streetH, waterH, skyTop, pad, skyH, room, rL, rR, unit, n, kk, ghostN, list, edgeList, core, sw, tileW, tiles, lamps, bridge, gate, plaza, tower, head: opts.skyTop || 0, glowX: 0.68, glowA: [0.12, 0.3], art: {} };
+}
+
+/** The still layer in front of the sky effects (device px): the Core tower (misty until the Centrum is done), the Centrum's
+ *  last blocks and the waterfront in front of them; the Shore Tower; the plots; the square; the water, the quay walls, the
+ *  bridge and the gate. `l` = the 0..1 of each stage's things: core, bridge (LVL 7), plaza (LVL 9). */
+function shoreRasterFront(g, D, geo, l, art) {
+  const M = CITY_RASTER_META, F = M.far, WF = M.waterfront, img = CITY_RASTER.img, I = img.far, W = g.canvas.width;
+  const R = (v) => Math.round(v * D), gy = R(geo.ground);
+  g.imageSmoothingQuality = 'high';
+  // the Centrum across the river
+  const C = geo.core, cx = R(C.x), cy = R(C.y), cw = Math.max(1, R(C.w)), ch = Math.max(1, gy - cy);
+  if (l.core < 1) cityRasterSilhouette(g, 'shoreCore', (tg) => tg.drawImage(img.tower, 0, 0, cw, ch), cx, cy, cw, ch, 0.5 * (1 - l.core), { minLum: 120, closeR: Math.max(2, Math.round(cw * 0.02)), band: [(C.core.y - C.y) * D - 0.1 * ch, (C.core.y - C.y) * D + 0.09 * ch] });
+  if (l.core > 0) { g.globalAlpha = l.core; g.drawImage(img.tower, cx, cy, cw, ch); g.globalAlpha = 1; }
+  art.coreTower = l.core >= 1 ? 'solid' : 'silhouette';
+  geo.edgeList.forEach(b => { const dev = b.dev = cityRasterEdges(b, D, geo.ground); cityRasterSegs(g, b, dev, b.segs); });
+  art.edge = geo.edgeList.length;
+  g.save();
+  g.beginPath(); g.rect(0, 0, R(geo.rL), gy + 1); g.clip();
+  const s = geo.sw * D, wy = Math.round(gy - WF.pavementTop * s);
+  geo.tiles.forEach(x => { const x0 = R(x), x1 = R(x + geo.tileW); g.drawImage(img.waterfront, 0, 0, WF.w, WF.pavementTop, x0, wy, x1 - x0, gy - wy); });
+  g.restore();
+  art.waterfront = geo.tiles.length;
+  // the Shore Tower
+  const T = geo.tower, tx = R(T.x), ty = R(T.y), tw = Math.max(1, R(T.w)), thh = Math.max(1, gy - ty);
+  if (T.state !== 'solid') cityRasterSilhouette(g, 'shoreTower', (tg) => tg.drawImage(I.tower, 0, 0, tw, thh), tx, ty, tw, thh, 0.45);
+  if (T.state === 'solid') g.drawImage(I.tower, tx, ty, tw, thh);
+  else if (T.state === 'rising' && T.q > 0) {
+    const sh = Math.round(thh * T.q), sy = F.tower.h * (1 - T.q);
+    g.drawImage(I.tower, 0, sy, F.tower.w, F.tower.h - sy, tx, gy - sh, tw, sh);
+  }
+  art.tower = T.state;
+  // the plots: the next ones misty, the standing ones and the one rising under the night veil of their window stage
+  let plots = 0;
+  const veil = SHORE_RASTER_VEIL[SHORE_WINDOW_STAGE[geo.stage] || 1];
+  const pl = veil > 0 ? (CITY_RASTER.shoreTmp = cityRasterCanvas(CITY_RASTER.shoreTmp, W, g.canvas.height)) : null, pg = pl ? pl.getContext('2d') : g;
+  if (pl) pg.imageSmoothingQuality = 'high';
+  geo.list.forEach(b => {
+    const dev = b.dev = cityRasterEdges(b, D, geo.ground), top = dev.e[dev.e.length - 1], hh = dev.e[0] - top;
+    if (b.state !== 'built') cityRasterSilhouette(g, 's' + b.s.buildRank + '.' + b.n, (tg) => cityRasterSegs(tg, b, dev, b.n + 2, -dev.xd, -top), dev.xd, top, dev.wd, hh, 0.5);
+    if (b.state !== 'ghost') { cityRasterSegs(pg, b, dev, b.segs); plots++; }
+  });
+  if (pl) {
+    pg.globalCompositeOperation = 'source-atop';
+    pg.fillStyle = `rgba(4, 16, 29, ${veil})`; pg.fillRect(0, 0, W, gy);
+    pg.globalCompositeOperation = 'source-over';
+    g.drawImage(pl, 0, 0);
+    pl.width = pl.height = 0; // (a scene-sized canvas only while the layer is composed: released, not kept)
+  }
+  art.veil = veil;
+  art.plots = plots;
+  art.ghosts = geo.list.filter(b => b.state === 'ghost').length;
+  // the square (LVL 9; while LVL 9 charges, a misty plan of it)
+  const P = geo.plaza, pd = [R(P.x), R(P.y), Math.max(1, R(P.w)), Math.max(1, R(P.h))];
+  const plazaPlan = geo.kk === 2 && !geo.locked;
+  if (l.plaza > 0) { g.globalAlpha = l.plaza; g.drawImage(I.plaza, pd[0], pd[1], pd[2], pd[3]); g.globalAlpha = 1; }
+  else if (plazaPlan) cityRasterSilhouette(g, 'shorePlaza', (tg) => tg.drawImage(I.plaza, 0, 0, pd[2], pd[3]), pd[0], pd[1], pd[2], pd[3], 0.7);
+  art.plaza = l.plaza > 0 ? 'solid' : (plazaPlan ? 'silhouette' : 'none');
+  // the water from the ground line down (the river between the banks, under both quays), the quay walls over it
+  const WT = F.water, wh = Math.max(1, R(geo.h) - gy), wtw = wh * WT.w / WT.h;
+  let nw = 0;
+  for (let i = 0, a = 0; a < W; i++) { const b = Math.round((i + 1) * wtw); if (b > a) { g.drawImage(I.water, a, gy, b - a, wh); nw++; } a = Math.max(b, a + 1); }
+  art.water = nw;
+  // deeper down, the water goes dark into the page (as the Centrum's quay) -- under the sector switch it stays calm
+  const deep = g.createLinearGradient(0, gy, 0, gy + wh);
+  const dk = SHORE_RASTER_DEEP[geo.stage] || 1;
+  deep.addColorStop(0, `rgba(4, 16, 29, ${0.1 * dk})`); deep.addColorStop(0.45, `rgba(4, 16, 29, ${0.4 * dk})`); deep.addColorStop(1, `rgba(4, 16, 29, ${0.75 * dk})`);
+  g.fillStyle = deep; g.fillRect(0, gy, W, wh);
+  const WL = F.wall, lh = Math.max(1, R(geo.waterY) - gy), ltw = lh * WL.w / WL.h;
+  let nl = 0;
+  for (const [x0, x1] of [[0, R(geo.rL)], [R(geo.rR), W]]) {
+    for (let i = 0, a = x0; a < x1; i++) {
+      const b = Math.min(x1, x0 + Math.round((i + 1) * ltw));
+      if (b > a) { g.drawImage(I.wall, 0, 0, (b - a) / ltw * WL.w, WL.h, a, gy, b - a, lh); nl++; }
+      a = Math.max(b, a + 1);
+    }
+  }
+  art.wall = nl;
+  // the quay edges: a thin cyan line along both banks' top and down their ends at the river
+  g.fillStyle = 'rgba(80, 240, 250, 0.35)';
+  const one = Math.max(1, Math.round(D));
+  g.fillRect(0, gy, R(geo.rL), one); g.fillRect(R(geo.rR), gy, W - R(geo.rR), one);
+  g.fillRect(R(geo.rL) - one, gy, one, lh); g.fillRect(R(geo.rR), gy, one, lh);
+  // the bridge (a misty plan before LVL 7) and the gate
+  for (const [key, im, E] of [['shoreBridge', I.bridge, geo.bridge], ['shoreGate', I.gate, geo.gate]]) {
+    const x = R(E.x), y = R(E.y), w = Math.max(1, R(E.w)), h = Math.max(1, R(E.h));
+    if (l.bridge < 1) cityRasterSilhouette(g, key, (tg) => tg.drawImage(im, 0, 0, w, h), x, y, w, h, 0.85 * (1 - l.bridge));
+    if (l.bridge > 0) { g.globalAlpha = l.bridge; g.drawImage(im, x, y, w, h); g.globalAlpha = 1; }
+  }
+  art.bridge = art.gate = l.bridge > 0 ? 'solid' : 'silhouette';
+  // a panorama so short that it lies under the headline (320 x 568): the headline keeps a calm background
+  const head = R(geo.head);
+  if (head > R(geo.skyTop) + 1) {
+    g.globalCompositeOperation = 'source-atop';
+    g.fillStyle = 'rgba(4, 16, 29, 0.6)'; g.fillRect(0, 0, W, head);
+    g.globalCompositeOperation = 'source-over';
+  }
+}
+
+/** Drugi brzeg's two still layers for this canvas, size and state (their own slot: the Centrum's stays as it is). */
+function shoreRasterLayers(canvas, D, geo, progress, l) {
+  const W = canvas.width, H = canvas.height;
+  const key = [W, H, geo.w, geo.h, geo.ground, geo.waterY, geo.skyTop, geo.head, geo.pad, geo.n, geo.ghostN, geo.locked ? 1 : 0, geo.kk, geo.tower.state, geo.tower.q,
+    geo.list.map(b => b.state[0] + b.segs).join('.'), Math.round(l.core * 8), Math.round(l.bridge * 8), Math.round(l.plaza * 8), Math.round(progress * 40)].join('|');
+  const hub = !geo.mini;
+  let L = hub ? CITY_RASTER.shore : null;
+  if (L && L.canvas === canvas && L.key === key) return L;
+  const prev = hub ? CITY_RASTER.shore : CITY_RASTER.shoreScratch;
+  L = { canvas, key, back: cityRasterCanvas(prev && prev.back, W, H), front: cityRasterCanvas(prev && prev.front, W, H), art: {} };
+  cityRasterBack(L.back.getContext('2d'), D, geo, progress);
+  L.signs = cityRasterSignPlan(geo, [cityRasterTowerBox(geo.tower, 0.4)]);
+  shoreRasterFront(L.front.getContext('2d'), D, geo, l, L.art);
+  if (hub) CITY_RASTER.shore = L; else CITY_RASTER.shoreScratch = L;
+  return L;
+}
+
+/** What moves on the water: the standing buildings' and the lit bridge's lights shimmering (a few soft dashes). */
+function shoreRasterWater(ctx, geo, t, bridgeLit, towerLit) {
+  const { mini, waterY, h } = geo;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const rows = mini ? 1 : 3;
+  geo.edgeList.concat(geo.list.filter(b => b.state === 'built')).forEach((b, i) => {
+    const bw = b.artR - b.artL;
+    ctx.fillStyle = b.col;
+    for (let r = 0; r < rows; r++) {
+      const y = waterY + 3 + r * 5;
+      if (y > h - 1) break;
+      ctx.globalAlpha = (mini ? 0.25 : 0.22 - r * 0.05) * (mini ? 1 : 0.75 + 0.25 * Math.sin(t * 1.7 + i + r));
+      ctx.fillRect(b.artL + bw * 0.2 + (r % 2) * 2, y, bw * (0.6 - r * 0.12), 1);
+    }
+  });
+  if (towerLit > 0) {
+    ctx.fillStyle = '#EFCB63';
+    for (let r = 0; r < (mini ? 1 : 4); r++) { ctx.globalAlpha = towerLit * (0.3 - r * 0.06); ctx.fillRect(geo.tower.cx - 4 + (r % 2) * 2, waterY + 3 + r * 5, 8 - r, 1.2); }
+  }
+  if (bridgeLit > 0) {
+    const rL = geo.rL, rR = geo.rR, n = mini ? 3 : 7;
+    for (let r = 0; r < n; r++) {
+      const ry = geo.ground + 3 + r * ((h - geo.ground - 4) / n), rx = rL + (rR - rL) * ((r * 0.37 + 0.15) % 1);
+      ctx.globalAlpha = bridgeLit * (mini ? 0.3 : 0.18 + 0.14 * Math.sin(t * 2 + r));
+      ctx.fillStyle = r % 2 ? '#50F0FA' : '#EFCB63';
+      ctx.fillRect(rx, ry, mini ? 4 : 6 + (r % 3) * 3, 1);
+    }
+  }
+  ctx.restore();
+}
+
+/** LVL 7: the bridge's lights (its pylon lamps breathing, two lights running along the deck), the gate's lamps, and the new
+ *  bank's first street: lamps along the quay and light trails on it; the near bank's lamps glow once the Centrum is done,
+ *  the square's from LVL 9. */
+function shoreRasterLights(ctx, geo, t, lit, nearLit, plazaLit) {
+  const F = CITY_RASTER_META.far, { mini, ground } = geo, warm = CITY_RASTER.stamp('255, 214, 130');
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  if (nearLit > 0) {
+    const r = Math.max(3, 70 * geo.sw);
+    geo.lamps.forEach((lp, i) => {
+      ctx.globalAlpha = nearLit * (0.5 + 0.2 * Math.sin(t * 1.7 + i * 1.3));
+      ctx.drawImage(warm, lp.x - r, lp.y - r, r * 2, r * 2);
+    });
+  }
+  if (lit > 0) {
+    const B = geo.bridge, k = B.k;
+    F.bridge.pylons.forEach(([px, py], i) => {
+      const r = Math.max(3, 26 * k) * (0.85 + 0.15 * Math.sin(t * 3 + i * 2));
+      ctx.globalAlpha = lit * 0.7;
+      ctx.drawImage(CITY_RASTER.stamp('255, 84, 173'), B.x + px * k - r, B.y + py * k - r, r * 2, r * 2);
+    });
+    if (!mini) {
+      const FB = F.bridge, dy = B.y + (FB.deck[0] + (FB.deck[1] - FB.deck[0]) * SHORE_RASTER_ROAD) * k, x0 = B.x + FB.span[0] * k, x1 = B.x + FB.span[1] * k;
+      for (let q = 0; q < 2; q++) {
+        const p = (t * 0.12 + q * 0.5) % 1, dx = q ? x1 - p * (x1 - x0) : x0 + p * (x1 - x0);
+        ctx.globalAlpha = lit * 0.9;
+        ctx.drawImage(CITY_RASTER.stamp(q ? '80, 240, 250' : '255, 84, 173'), dx - 3, dy - 3, 6, 6);
+      }
+    }
+    const Gt = geo.gate;
+    F.gate.lamps.forEach(([lx, ly], i) => {
+      const r = Math.max(3, Gt.w * 0.32);
+      ctx.globalAlpha = lit * (0.45 + 0.15 * Math.sin(t * 1.9 + i));
+      ctx.drawImage(warm, Gt.x + lx * Gt.k - r, Gt.y + ly * Gt.k - r, r * 2, r * 2);
+    });
+    // the new bank's street: lamps on the quay (not on the square: it has its own), light trails along it
+    const x0 = Gt.x + Gt.w + 4, step = mini ? 22 : 38, lh = mini ? 4 : 9, P = geo.plaza;
+    for (let lx = x0 + step * 0.5, i = 0; lx < geo.w - 2; lx += step, i++) {
+      if (lx > P.x - 3 && lx < P.x + P.w + 3) continue;
+      ctx.globalAlpha = lit * 0.85;
+      ctx.fillStyle = 'rgba(160, 200, 230, 0.55)'; ctx.fillRect(lx - 0.5, ground - lh, 1, lh);
+      ctx.globalAlpha = lit * (0.55 + 0.2 * Math.sin(t * 1.7 + i * 1.3));
+      ctx.drawImage(warm, lx - lh * 0.7, ground - lh - lh * 0.7, lh * 1.4, lh * 1.4);
+    }
+    const cars = mini ? 2 : 5, span = geo.w - x0;
+    for (let i = 0; i < cars && span > 20; i++) {
+      const dir = i % 2 ? -1 : 1, sp = 24 + (i % 3) * 10, lane = ground + 1.5 + (dir > 0 ? 0 : 1.5);
+      let x = mini ? x0 + ((i + 0.5) / cars) * span : x0 + ((t * sp + i * 97) % (span + 40)) - 20;
+      if (dir < 0) x = x0 + geo.w - x;
+      const col = dir > 0 ? '255, 84, 173' : '80, 240, 250', len = 14;
+      const tail = ctx.createLinearGradient(x, 0, x - dir * len, 0);
+      tail.addColorStop(0, `rgba(${col}, 0.8)`); tail.addColorStop(1, `rgba(${col}, 0)`);
+      ctx.globalAlpha = lit;
+      ctx.fillStyle = tail; ctx.fillRect(Math.min(x, x - dir * len), lane - 0.6, len, 1.2);
+    }
+  }
+  if (plazaLit > 0) {
+    const P = geo.plaza;
+    F.plaza.lamps.forEach(([lx, ly], i) => {
+      const r = Math.max(3, P.w * 0.16);
+      ctx.globalAlpha = plazaLit * (0.5 + 0.15 * Math.sin(t * 1.6 + i * 2));
+      ctx.drawImage(warm, P.x + lx * P.k - r, P.y + ly * P.k - r, r * 2, r * 2);
+    });
+  }
+  ctx.restore();
+}
+
+/** How high the square with its fountain reaches (the jet's tip, the lamps). */
+const shoreRasterFountainTop = (geo) => Math.min(geo.plaza.y, geo.plaza.bowl.y - geo.plaza.w * 0.42);
+
+/** LVL 10: the fountain's three jets (one up, two arcs back into the basin), from the painted basin's water. */
+function shoreRasterFountain(ctx, geo, t, on) {
+  if (!(on > 0)) return;
+  const P = geo.plaza, bx = P.bowl.x, by = P.bowl.y, bw = P.w * 0.3;
+  const jet = Math.max(2, Math.min(P.w * 0.42, by - geo.skyTop - 2)) * (geo.mini ? 1 : 0.85 + 0.15 * Math.sin(t * 3));
+  ctx.save();
+  ctx.globalAlpha = on;
+  ctx.strokeStyle = 'rgba(200, 245, 255, 0.8)'; ctx.lineWidth = Math.max(1, P.w / 60);
+  ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx, by - jet);
+  for (const j of [-1, 1]) { ctx.moveTo(bx, by - jet * 0.5); ctx.quadraticCurveTo(bx + j * bw * 0.6, by - jet * 1.1, bx + j * bw * 0.85, by); }
+  ctx.stroke();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = on * 0.5;
+  const r = Math.max(3, bw * 0.5);
+  ctx.drawImage(CITY_RASTER.stamp('80, 240, 250'), bx - r, by - jet - r * 0.5, r * 2, r);
+  // the lit basin: its light on the square
+  ctx.globalAlpha = on * (0.55 + 0.1 * Math.sin(t * 3));
+  ctx.drawImage(CITY_RASTER.stamp('80, 240, 250'), bx - P.w * 0.4, by - P.h * 0.35, P.w * 0.8, P.h * 0.8);
+  ctx.restore();
+  geo.art.fountain = 1;
+}
+
+/** LVL 12 ("Wieża Brzegu rozświetla nabrzeże"): the Shore Tower's lantern breathes on its spire, a light runs up its spine,
+ *  and its warm light lies on the new bank's quay and on the water under it. */
+function shoreRasterTowerLive(ctx, geo, t, lit) {
+  if (!(lit > 0)) return;
+  const T = geo.tower, pulse = 0.5 + 0.5 * Math.sin(t * 2.2), R = T.w * (0.5 + 0.12 * pulse);
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, geo.skyTop, geo.w, geo.h - geo.skyTop); ctx.clip(); // (never over the headline)
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = lit * (0.35 + 0.25 * pulse);
+  ctx.drawImage(CITY_RASTER.stamp('255, 84, 173'), T.lantern.x - R, T.lantern.y - R, R * 2, R * 2);
+  ctx.globalAlpha = lit * (0.5 + 0.4 * pulse);
+  const r = Math.max(2, T.w * 0.12);
+  ctx.drawImage(CITY_RASTER.stamp('255, 255, 255'), T.lantern.x - r, T.lantern.y - r, r * 2, r * 2);
+  const run = (t * 0.5) % 1, ry = geo.ground - (geo.ground - T.lantern.y) * run, rr = Math.max(2, T.w * 0.08);
+  ctx.globalAlpha = lit * 0.6 * Math.sin(run * Math.PI);
+  ctx.drawImage(CITY_RASTER.stamp('239, 203, 99'), T.cx - rr, ry - rr * 2, rr * 2, rr * 4);
+  const gold = CITY_RASTER.stamp('239, 203, 99'), qx = geo.rR, qw = geo.w - geo.rR, wh = geo.h - geo.ground;
+  ctx.globalAlpha = lit * (0.5 + 0.1 * pulse);
+  ctx.drawImage(gold, qx - qw * 0.1, geo.ground - wh * 0.35, qw * 1.2, wh * 0.9);
+  ctx.globalAlpha = lit * 0.45;
+  ctx.drawImage(gold, T.cx - T.w * 0.6, geo.waterY - wh * 0.1, T.w * 1.2, wh * 1.1);
+  ctx.restore();
+  geo.art.lantern = 1;
+}
+
+/** LVL 11 -> 12: the crane on the rising Shore Tower climbs with it -- as big as the LVL 8 crane (a plot 1.15 units wide), a short
+ *  mast (at most 0.3 of the tower) over what stands, never over skyTop (near the top its head overlaps the tower's tip instead of
+ *  shrinking). The square stands in front of its foot. Returns the crane's anchor, as cityRasterCrane(), and its head's box. */
+function shoreRasterTowerCrane(ctx, geo, t) {
+  const S = CITY_RASTER_META.stage.crane, T = geo.tower, P = geo.plaza, builtTop = geo.ground - T.h * T.q;
+  let hw = geo.unit * 1.15 * 1.25 * 1.5, hh = hw * S.h / S.w;
+  if (hh > geo.skyH * 0.4) { hh = geo.skyH * 0.4; hw = hh * S.w / S.h; }
+  const foot = Math.max(builtTop - T.h * 0.3, geo.skyTop + 1 + hh); // (the head's foot)
+  const site = cityRasterCrane(ctx, geo, { cx: T.cx, artL: T.cx - hw / 3, artR: T.cx + hw / 3, top: foot + 4 }, t, Math.max(builtTop, foot + 1));
+  if (builtTop > P.y) {
+    // (only the mast's column is painted again: the square's soft edges are not laid twice)
+    ctx.save();
+    ctx.beginPath(); ctx.rect(T.cx - hw * 0.05, P.y, hw * 0.1, P.h); ctx.clip();
+    cityRasterBlit(ctx, geo.D, 'shorePlaza', CITY_RASTER.img.far.plaza, P.x, P.y, P.w, P.h);
+    ctx.restore();
+  }
+  site.head = { x: T.cx - S.stubX * hw, y: site.top, w: hw, h: hh };
+  return site;
+}
+
+/** The "NOWY BUDYNEK" tag beside the crane's head, pointing at it -- where there is no sky over the crane and the quay's place
+ *  (drawCitySiteTag()) is the square's: left of the head, or right where the left has no room; between the headline and the
+ *  fountain. Same look and words as drawCitySiteTag(). */
+function shoreRasterSideTag(canvas, ctx, geo, site, t, opts) {
+  ctx.save();
+  ctx.font = `700 10px ${FONT_UI}`;
+  const label = opts.siteLabel, pw = ctx.measureText(label).width + 16, ph = 18, gap = 9, hd = site.head, lim = geo.w - 6;
+  const left = hd.x - gap - pw >= 6 || hd.x + hd.w + gap + pw > lim;
+  const px = clamp(left ? hd.x - gap - pw : hd.x + hd.w + gap, 6, lim - pw);
+  const bottom = Math.max(geo.skyTop + 4, shoreRasterFountainTop(geo) - ph - 4);
+  const py = clamp(hd.y + hd.h * 0.5 - ph / 2 + Math.sin(t * 2.4) * 1.5, geo.skyTop + 3.5, bottom), my = py + ph / 2;
+  roundRectPath(ctx, px, py, pw, ph, 9);
+  ctx.fillStyle = 'rgba(239, 203, 99, 0.95)'; ctx.fill();
+  const bx = left ? px + pw - 2.5 : px + 2.5, tip = left ? px + pw + 6 : px - 6; // (the beak's foot under the rounded end: no seam)
+  ctx.beginPath(); ctx.moveTo(bx, my - 5); ctx.lineTo(bx, my + 5); ctx.lineTo(tip, my); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#04101D'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(label, px + pw / 2, py + ph / 2 + 0.5);
+  ctx.restore();
+  canvas.__siteLabel = { x: Math.min(px, tip), y: py - 3, w: pw + 6, h: ph + 6, above: false, side: left ? 'left' : 'right' }; // (QA, as drawCitySiteTag())
+}
+
+/** One frame of the painted Drugi brzeg (same opts and QA marks as the Canvas sector: canvas.__skyline (sector 'shore') /
+ *  __siteLabel / __reveal, plus canvas.__shoreArt: what this frame drew from the bitmaps). */
+function drawShoreRasterScene(canvas, c, progress, t, opts, fade = 1) {
+  const { ctx, w, h } = c;
+  const D = canvas.width / w;
+  const mini = !!opts.mini;
+  const geo = shoreRasterGeom(w, h, progress, opts, D);
+  const { ground, skyTop, skyH, stage } = geo;
+  // LVL 6's reveal plays here too (as on the Canvas sector): the Centrum's Core tower on the left is what it lights
+  const reveal = opts.reveal && opts.reveal.level === stage && (stage > CORE_CITY_CENTER_TOP || opts.centerDone) ? opts.reveal : null;
+  const layer = (L) => (stage < L ? 0 : (reveal && L === stage ? clamp(reveal.age / 0.9, 0, 1) : 1));
+  const l = { core: opts.centerDone ? layer(6) : 0, bridge: layer(7), plaza: layer(9) };
+  const L = shoreRasterLayers(canvas, D, geo, progress, l);
+  const blit = (src) => { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = fade; ctx.drawImage(src, 0, 0); ctx.restore(); };
+  blit(L.back);
+  // LVL 12: the aurora and the searchlights over the finished bank (clipped under the headline)
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, skyTop, w, ground - skyTop); ctx.clip();
+  drawCityAurora(ctx, w, skyTop, skyH, t, layer(12));
+  drawCityBeams(ctx, w, ground, skyH, t, layer(12), mini, [[0.52, 0.7], [0.97, 2.6], [SHORE_GEO.tower, 4.9]]);
+  ctx.restore();
+  blit(L.front);
+  // (the Shore Tower's crane stands behind the square: before the square's lights and the fountain's jets)
+  let site = geo.tower.state === 'rising' ? shoreRasterTowerCrane(ctx, geo, t) : null;
+  shoreRasterWater(ctx, geo, t, l.bridge, stage >= 12 ? layer(12) : 0);
+  shoreRasterLights(ctx, geo, t, l.bridge, l.core, l.plaza);
+  shoreRasterFountain(ctx, geo, t, layer(10));
+  cityRasterTowerLive(ctx, { tower: geo.core, ground }, t, l.core);
+  shoreRasterTowerLive(ctx, geo, t, stage >= 12 ? layer(12) : 0);
+  cityRasterSigns(ctx, geo, t, layer(9), L.signs);
+  let skyline = Math.min(ground, geo.core.y, geo.bridge.y, geo.gate.y);
+  if (l.plaza > 0) skyline = Math.min(skyline, geo.plaza.y);
+  if (geo.tower.state === 'solid') skyline = Math.min(skyline, geo.tower.y);
+  geo.edgeList.forEach(b => { skyline = Math.min(skyline, b.top); });
+  if (site) skyline = Math.min(skyline, site.top);
+  geo.list.forEach(b => {
+    if (b.state === 'built') skyline = Math.min(skyline, b.top);
+    if (b.state === 'building') {
+      // the mast stands on what is built so far (the street before the base is up)
+      const e = cityRasterEdges(b, D, ground).e;
+      site = cityRasterCrane(ctx, geo, b, t, e[Math.min(b.segs, e.length - 1)] / D);
+      skyline = Math.min(skyline, site.top);
+      // (its head's box, for a tag beside it: from the anchor, 0.38 of the head under its top)
+      const C = CITY_RASTER_META.stage.crane, hh = (site.y - site.top) / 0.38, hw = hh * C.w / C.h;
+      site.head = { x: b.cx - C.stubX * hw, y: site.top, w: hw, h: hh };
+    }
+  });
+  canvas.__siteLabel = null;
+  if (site && opts.siteLabel && !opts.noSiteTag && !reveal) {
+    // (a tag that has no sky over the crane sits on the quay, as on the Canvas sector -- unless the square is there: then beside the crane)
+    const above = !opts.skyTop || site.y - 32 >= opts.skyTop;
+    ctx.font = `700 10px ${FONT_UI}`;
+    const tw = ctx.measureText(opts.siteLabel).width + 16, tx = clamp(site.x - tw / 2, 6, w - tw - 6);
+    if (!above && l.plaza > 0 && tx < geo.plaza.x + geo.plaza.w + 2 && tx + tw > geo.plaza.x - 2) shoreRasterSideTag(canvas, ctx, geo, site, t, opts);
+    else drawCitySiteTag(canvas, ctx, w, ground, site, t, opts);
+  }
+  canvas.__skyline = { top: skyline, skyTop, stage, sector: 'shore' }; // (QA)
+  const A = Object.assign({}, L.art, geo.art);
+  // (QA: what this frame drew from the bitmaps, and where the water starts against the sector switch's floor)
+  canvas.__shoreArt = Object.assign(A, { crane: A.crane || 0, signs: (A.signsV || 0) + (A.signsH || 0), fountain: A.fountain || 0, lantern: A.lantern || 0, ground, waterY: geo.waterY, waterH: geo.waterH, floor: opts.floor || 0, h });
+  if (reveal) cityRasterReveal(ctx, w, h, ground, skyTop, reveal);
+  canvas.__reveal = reveal ? reveal.level : 0;
+  if (mini) return;
+  drawCityScan(ctx, w, ground, t);
+}
+
+/** CITY-2: the Drugi brzeg panorama, seen from the side like the Centrum: the
+ *  Centrum's last blocks and its Core tower on the left, the river and its
+ *  bridge, the new bank on the right. `progress` is 0..1 of the sector
+ *  (cityShoreProgress(): 0 = the empty site at LVL 6, one sixth per level,
+ *  1 = LVL 12). opts as drawCityScene()'s, plus centerDone (the Centrum's
+ *  Core tower lit) and locked (before LVL 6: only the plan -- no crane,
+ *  nothing rising). GG-CITY-RASTER-02: painted from the bitmaps
+ *  (drawShoreRasterScene()) once they are decoded; until then, or if they
+ *  cannot be, the Canvas sector (drawShoreSceneCanvas(), unchanged).
+ *  canvas.__cityRaster says which one drew the frame (QA). */
 function drawShoreScene(canvas, progress, t, opts = {}) {
+  if (CITY_RASTER.ready()) {
+    // The first frames after the bitmaps arrive fade them in over the Canvas sector.
+    const fade = opts.mini ? 1 : CITY_RASTER.fadeIn();
+    let c = null;
+    if (fade < 1) { drawShoreSceneCanvas(canvas, progress, t, opts); const w = canvas.clientWidth, h = canvas.clientHeight; if (w && h) c = { ctx: canvas.getContext('2d'), w, h }; }
+    else c = prepCanvas(canvas);
+    if (!c) return;
+    try {
+      drawShoreRasterScene(canvas, c, progress, t, opts, fade);
+      canvas.__cityRaster = true;
+      return;
+    } catch (e) {
+      // never a broken Miasto: the Canvas sectors from now on, on a clean context (as drawCityScene())
+      CITY_RASTER.status = 'failed'; CITY_RASTER.cache = null; CITY_RASTER.shore = null;
+      const cx = canvas.getContext('2d');
+      if (cx && typeof cx.reset === 'function') cx.reset(); else canvas.width = canvas.width;
+    }
+  }
+  canvas.__cityRaster = false;
+  drawShoreSceneCanvas(canvas, progress, t, opts);
+}
+
+/** The Drugi brzeg drawn in Canvas (CITY-2) -- GG-CITY-RASTER-02's fallback, unchanged: the same
+ *  parts as the Centrum (sky, far skyline, drawCityBuilding(), crane, street, reveal). */
+function drawShoreSceneCanvas(canvas, progress, t, opts = {}) {
   const c = prepCanvas(canvas);
   if (!c) return;
   const { ctx, w, h } = c;
