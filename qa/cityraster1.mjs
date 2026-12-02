@@ -402,6 +402,8 @@ const SIGN_RUN = async (list) => {
     walls[id] = [l / c.width, (r + 1) / c.width];
     for (const p of ['roof', 'floor', 'base']) byUrl[D.mod[id][p]] = id;
   }
+  // (the window facade a horizontal sign is centred on, share of the bitmap's width: the whole wall, but for the four types with a pillar or a slab on the left)
+  const front = { '01': [52, 146], '03': [42, 148], '04': [38, 131], '09': [40, 137] };
   const strips = new WeakSet(), near = (a, b, e) => Math.abs(a - b) < e;
   let log = null, n = 0;
   proto.drawImage = function (im, ...a) {
@@ -430,7 +432,7 @@ const SIGN_RUN = async (list) => {
       const f = log; log = null;
       // the buildings: module draws sharing a column (one type, one x), bottom up
       const map = new Map();
-      f.seg.forEach(s => { const key = s.id + '|' + s.l.toFixed(2) + '|' + s.r.toFixed(2); const b = map.get(key) || { id: s.id, l: s.l + walls[s.id][0] * (s.r - s.l), r: s.l + walls[s.id][1] * (s.r - s.l), t: 1e9, b: -1e9, n: s.n }; b.t = Math.min(b.t, s.t); b.b = Math.max(b.b, s.b); b.n = Math.max(b.n, s.n); map.set(key, b); });
+      f.seg.forEach(s => { const key = s.id + '|' + s.l.toFixed(2) + '|' + s.r.toFixed(2); const b = map.get(key) || { id: s.id, l: s.l + walls[s.id][0] * (s.r - s.l), r: s.l + walls[s.id][1] * (s.r - s.l), fl: s.l + (front[s.id] ? front[s.id][0] / 160 : walls[s.id][0]) * (s.r - s.l), fr: s.l + (front[s.id] ? front[s.id][1] / 160 : walls[s.id][1]) * (s.r - s.l), t: 1e9, b: -1e9, n: s.n }; b.t = Math.min(b.t, s.t); b.b = Math.max(b.b, s.b); b.n = Math.max(b.n, s.n); map.set(key, b); });
       const B = [...map.values()], cross = (a, b, e = 0.75) => Math.min(a.r, b.r) - Math.max(a.l, b.l) > e && Math.min(a.b, b.b) - Math.max(a.t, b.t) > e;
       const bad = [], solid = [];
       f.v.forEach(s => {
@@ -443,9 +445,9 @@ const SIGN_RUN = async (list) => {
       });
       f.h.forEach(s => {
         const w = s.r - s.l, r = { l: s.l + w * 12 / 220, r: s.l + w * 206 / 220, t: s.t + (s.b - s.t) * 0.15, b: s.b - (s.b - s.t) * 0.15 };
-        const own = B.find(b => r.l >= b.l - 0.75 && r.r <= b.r + 0.75 && r.t >= b.t && r.b <= b.b && near((r.l + r.r) / 2, (b.l + b.r) / 2, 1.5) && !B.some(o => o !== b && o.n > b.n && cross(o, r)));
+        const own = B.find(b => r.l >= b.l - 0.75 && r.r <= b.r + 0.75 && r.t >= b.t && r.b <= b.b && near((r.l + r.r) / 2, (b.fl + b.fr) / 2, 1.5) && !B.some(o => o !== b && o.n > b.n && cross(o, r)));
         solid.push(r);
-        if (!own) bad.push('H not centred on its own visible wall @' + s.l.toFixed(0));
+        if (!own) bad.push('H not centred on its own visible facade @' + s.l.toFixed(0));
       });
       // the bridges: what of each is seen (not behind a building drawn later), and what it runs in front of
       let seen = 0; const bridges = [];
@@ -490,7 +492,7 @@ async function signChecks(url) {
     const S = await g.page.evaluate(SIGN_RUN, [[9, 0, 'shore'], [9, 60, 'shore'], [10, 0, 'shore'], [11, 0, 'shore'], [12, 0, 'shore']]);
     const tag = `${w}x${h} DPR ${dsf}`, big = h >= 700, brief = (r) => JSON.stringify(r.map(x => [x.sector[0] + x.L + '/' + x.c, 'b' + x.buildings, 'v' + x.v, 'h' + x.h, 'br' + x.seen, ...new Set(x.bad)]));
     const all = [...C, ...S], signBad = (x) => x.bad.filter(m => /^[VH] /.test(m)).length, brBad = (x) => x.bad.filter(m => /^bridge/.test(m)).length;
-    out.push(report(`CR-9 ${tag}: every sign belongs to one building (Centrum LVL 3-6, Drugi brzeg LVL 9-12): a vertical one's brackets touch its own wall and it lies on no neighbour, a horizontal one is centred on its own visible wall`,
+    out.push(report(`CR-9 ${tag}: every sign belongs to one building (Centrum LVL 3-6, Drugi brzeg LVL 9-12): a vertical one's brackets touch its own wall and it lies on no neighbour, a horizontal one is centred on its own visible facade (its windows)`,
       all.every(x => x.raster === true && x.buildings >= 3 && !signBad(x)) && (!big || C.every(x => x.v + x.h >= 2)), brief(all)));
     out.push(report(`CR-9 ${tag}: the sky bridges never run in front of a building or over a sign${big ? ', and at least one is clearly seen (>= 12 px) at LVL 4, 5 and 6' : ''}; none at LVL 3`,
       C.every(x => !brBad(x) && (x.L >= 4 || !x.bridges.length) && (!big || x.L < 4 || x.seen >= 1)), JSON.stringify(C.map(x => [x.L + '/' + x.c, x.seen, x.bridges, ...new Set(x.bad.filter(m => /^bridge/.test(m)))]))));

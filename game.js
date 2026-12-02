@@ -8862,6 +8862,9 @@ function cityRasterBlit(ctx, D, key, im, x, y, w, h) {
 /** The facade's real wall in each type's floor bitmap, source px of its 160 (the columns at least 80% solid; meta.art also counts
  *  the soft neon edge): where a sign's brackets or a sky bridge's end touch. Checked against the bitmaps by qa/cityraster1.mjs. */
 const CITY_RASTER_WALL = { '01': [19, 146], '02': [20, 138], '03': [16, 148], '04': [18, 138], '05': [19, 143], '06': [26, 135], '07': [15, 147], '08': [25, 136], '09': [15, 137], '10': [21, 135] };
+/** The front of the types whose window facade is not their whole wall (a slim pillar or a slab on the left): where a horizontal sign
+ *  is centred -- on the windows, not on the pillar. */
+const CITY_RASTER_FRONT = { '01': [52, 146], '03': [42, 148], '04': [38, 131], '09': [40, 137] };
 
 /** A painted building of type `id` (roof + floor x n + base): its facade (m.art) `bw` css px wide -- as wide as the Canvas
  *  building --, centred on cx, about `fullH` tall in whole floors, standing on `ground`; `state` 'built', 'ghost' or
@@ -8880,6 +8883,8 @@ function cityRasterBuilding(s, id, cx, bw, fullH, ground, state, frac) {
     bodyTop: ground - (m.base + n * m.floor) * k, floorH: m.floor * k, segs: n + 2
   };
   b.wallL = b.x + CITY_RASTER_WALL[id][0] * k; b.wallR = b.x + CITY_RASTER_WALL[id][1] * k;
+  const front = CITY_RASTER_FRONT[id] || CITY_RASTER_WALL[id];
+  b.frontL = b.x + front[0] * k; b.frontR = b.x + front[1] * k;
   if (state === 'building') {
     // rising from the street: the base, then floor by floor, the roof last
     const units = frac * (m.roof + n * m.floor + m.base);
@@ -9154,7 +9159,7 @@ const cityRasterTowerBox = (T, share) => ({ l: T.x + T.w * (0.5 - share), r: T.x
 
 /** Stage 3's signs, placed (once per still layer): every third standing building has a vertical pill outside its wall -- the brackets
  *  (the sprite's px 3 of 94) on the right wall, or mirrored on the left one, where it lies on no other building --, every third a
- *  horizontal band under the roof, centred on its wall, as wide as what is seen of it allows. A building with no room for its kind
+ *  horizontal band under the roof, centred on its window facade, as wide as what is seen of it allows. A building with no room for its kind
  *  tries the other one, then has none. A gap with a sky bridge
  *  (`links`) is the bridge's; two pills never share a gap. */
 function cityRasterSignPlan(geo, blocks, links = []) {
@@ -9178,7 +9183,7 @@ function cityRasterSignPlan(geo, blocks, links = []) {
   const horizontal = (b, own) => {
     if (b.artR - b.artL <= 14) return null;
     // what is seen of the wall under the roof: the buildings drawn later stand in front
-    const c = (b.wallL + b.wallR) / 2, y = b.bodyTop + b.floorH * 0.2, most = (b.wallR - b.wallL) * 0.72;
+    const c = (b.frontL + b.frontR) / 2, y = b.bodyTop + b.floorH * 0.2, most = (b.frontR - b.frontL) * 0.76;
     let half = most / 2;
     const bot = y + most * S.signH.h / S.signH.w;
     for (let i = own + 1; i < list.length; i++) { const o = boxes[i]; if (o.t < bot && o.l < c + half + 1 && o.r > c - half - 1) half = Math.min(half, o.r <= c ? c - o.r - 1 : o.l >= c ? o.l - c - 1 : 0); }
