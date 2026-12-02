@@ -58,7 +58,7 @@ F2 **nie** wyłącza E3. Root zostaje zamrożony, a klasyczny `game.js` trafia d
 5. CSS: bez `@import`, `url()` tylko `data:`.
 6. Żadnego mechanizmu QA (`__qa…`, `installQaBridge`, `qaBridgeInit`, `waitForQaBridge`, `addInitScript`) w grafie ani w `index.html`.
 7. `FROZEN` (rev i piny) bez zmian. Root w artefakcie pochodzi z `63b50d0`, nie z drzewa C.
-8. Retencja ≤ 60 wydań i ≤ 600 MB; id (12 hex) nie koliduje z innym commitem.
+8. Retencja ≤ 60 wydań i ≤ 600 MB; id (12 hex) nie koliduje z innym commitem. Krok weryfikacji w `.github/workflows/deploy-pages.yml` ma nadal własny limit 400 MiB (do czasu decyzji właścicielki), więc dziś to on zatrzyma większe wydanie.
 9. Precheck żywej strony przechodzi; ledger jest czytelny i zgodny z żywą stroną; każde wydanie wymagane przez ledger leży na łańcuchu i daje się odbudować.
 10. Commit **zmienia plik ze ścieżek `on.push.paths`** (F1/F2 zmieniają `game.js`/`index.html`, więc tak). Commit tylko w `docs/`, `qa/` albo `CLAUDE.md` nic nie publikuje. Ponowne opublikowanie bez zmian treści wymaga `workflow_dispatch` na `main` (osobna zgoda).
 

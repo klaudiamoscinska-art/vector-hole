@@ -2,7 +2,7 @@
 //  - HR-1 the module: imported statically ('./hole-raster.js'), <= 850 KB (26 releases have to fit in 600 MB: qa/release.mjs L1), 39 bitmaps, every one a WebP that decodes at its meta size, the 11 of -01 byte for byte the base's;
 //         the header says where they come from and points at no local path
 //  - HR-2 geometry, measured on the decoded bitmaps: every part's centre (black core, ring line, crown) within 1% R of the middle, the
-//         ring line a circle at 1 R, nothing at the picture's border; the cached `under` sprite is opaque up to R
+//         ring line a circle at 1 R, Złoto's flames grow out of the ring, nothing at the picture's border; the cached `under` sprite is opaque up to R
 //  - HR-3 the arms (under + inner) trail their own spin in the cached sprite -- the measure of qa/ux3.mjs V3
 //  - HR-4 fallback: with the bitmaps failing every layer of the ten looks is pixel-identical to the base's; one failing picture
 //         keeps its whole look on Canvas (never mixed) and leaves the others painted
@@ -117,6 +117,16 @@ async function geometryChecks(dir) {
           for (let i = 0; i < p.w ** 2; i++) if (p.d[i * 4 + 3] > (l === 'storm' ? 120 : 200)) { const x = i % p.w + 0.5 - c0, y = Math.floor(i / p.w) + 0.5 - c0, q = sh[((Math.round((Math.atan2(y, x) - from) / TAU * n) % n) + n) % n]; q[0] += x; q[1] += y; q[2]++; }
           const cs = sh.map(q => [q[0] / q[2], q[1] / q[2]]), rs = cs.map(q => Math.hypot(...q) / R), as = cs.map((q, i) => ((Math.atan2(q[1], q[0]) - from - i / n * TAU) / TAU * 360 + 900) % 360 - 180);
           res[l].crown = { off: Math.hypot(cs.reduce((t, q) => t + q[0], 0) / n, cs.reduce((t, q) => t + q[1], 0) / n) / R, spread: Math.max(...rs) - Math.min(...rs), turn: Math.max(...as) - Math.min(...as), n: sh.filter(q => q[2] > 20).length };
+          if (l === 'sun') {
+            // the flames grow out of the ring: the crown turns on its own and breathes (pulse), so at its widest every flame still has to
+            // start inside the ring's solid band, over a real width (not just one corner), and at its narrowest not inside the pit
+            const solid = (pic, th, q) => at(pic, pic.w / 2 + Math.cos(th) * q * R, pic.w / 2 + Math.sin(th) * q * R)[1] >= 0.78, N = 1440, pulse = hr.HOLE_LOOKS.sun.pulse;
+            let out = 9, inn = 0;
+            for (let k = 0; k < N; k++) { const th = k / N * TAU; let a = 0, b = 0; for (let q = 0.85; q < 1.2; q += 0.002) if (solid(P.rim, th, q)) { a = a || q; b = q; } out = Math.min(out, b); inn = Math.max(inn, a); }
+            const base = Array.from({ length: 12 }, () => 9), wide = new Array(12).fill(0), need = out / (1 + pulse);   // need: where a flame has to be solid at rest
+            for (let k = 0; k < N; k++) { const th = k / N * TAU, i = Math.round(k / N * 12 + 3) % 12; let m = 9; for (let q = 0.85; q < 1.5; q += 0.002) if (solid(p, th, q)) { m = q; break; } base[i] = Math.min(base[i], m); if (m <= need) wide[i] += TAU / N; }
+            res[l].flames = { band: [inn, out], pulse, base, wide };
+          }
         } else if (l === 'galaxy') {
           let dx = 0, dy = 0, m = 0; const far = (th) => { let w = 0, t = 0; for (let q = 0.45 * R; q < 1.28 * R; q += 0.5) { const a = at(p, c0 + Math.cos(th) * q, c0 + Math.sin(th) * q)[1]; if (a > 0.6) { w += a; t += a * q; } } return w > 0.8 ? t / w : 0; };
           for (let k = 0; k < 180; k++) { const th = k / 360 * TAU, a = far(th), b = far(th + Math.PI); if (!a || !b || Math.abs(a - b) > 0.12 * R) continue; dx += Math.cos(th) * (a - b); dy += Math.sin(th) * (a - b); m++; }
@@ -137,6 +147,8 @@ async function geometryChecks(dir) {
   out.push(report('HR-2 the ring line is a circle at 1 R (radius within 1.5%, oval <= 0.5%) and the black core is there (0.2-0.42 R)', rows.every(([, v]) => Math.abs(v.rim.r - 1) <= 0.015 && v.rim.oval <= 0.005 && v.heart.r > 0.2 && v.heart.r < 0.42), JSON.stringify(rows.map(([l, v]) => [l, 'ring ' + v.rim.r.toFixed(3), 'oval ' + f(v.rim.oval) + '%', 'core ' + v.heart.r.toFixed(2)]))));
   const PC = rows.filter(([, v]) => v.crown && v.crown.n != null);
   out.push(report('HR-2 the crowns made of pieces (8 shards, 9 bubbles, 12 flames, 6 bolts, 6 prisms): every piece is there, on one circle (the radii of their middles within 4% R), at equal angles (within 4 deg)', PC.length === 5 && PC.every(([l, v]) => v.crown.n === { crystal: 8, toxic: 9, sun: 12, storm: 6, prism: 6 }[l] && v.crown.spread <= 0.04 && v.crown.turn <= 4), JSON.stringify(PC.map(([l, v]) => [l, v.crown.n, 'radii ' + f(v.crown.spread) + '%', 'angles ' + v.crown.turn.toFixed(1)]))));
+  const F = r.res.sun.flames, n3 = (v) => +v.toFixed(3), top = Math.max(...F.base) * (1 + F.pulse), low = Math.min(...F.base) * (1 - F.pulse);
+  out.push(report('HR-2 the 12 flames of Neonowe Złoto grow out of the ring, all alike: with the crown at its widest (pulse) every base is still inside the solid band of the ring over >= 0.1 R, at its narrowest at most 0.03 R inside it, the bases within 1% R', F.band[1] > 1 && F.band[0] < 1 && F.pulse > 0 && top <= F.band[1] && F.wide.every(v => v >= 0.1) && low >= F.band[0] - 0.03 && Math.max(...F.base) - Math.min(...F.base) <= 0.01, JSON.stringify({ band: F.band.map(n3), basesAtRest: F.base.map(n3), widest: n3(top), narrowest: n3(low), widths: F.wide.map(n3) })));
   out.push(report('HR-2 nothing is cut at a picture\'s border (heart, ring, crown: alpha 0 there) and the `under` sprite is opaque up to R', rows.every(([, v]) => v.border === 0) && Object.values(r.under).every(v => v === 255), JSON.stringify({ border: rows.map(([l, v]) => l + ' ' + v.border), under: r.under })));
   await g.close();
   return out;
