@@ -33,7 +33,7 @@ function copyRoot(root, name) {
   fs.mkdirSync(dir, { recursive: true });
   for (const f of ['index.html', 'style.css', ...[...src.matchAll(/^import .* from '\.\/([\w-]+\.js)';/gm)].map(m => m[1])]) fs.copyFileSync(path.join(root, f), path.join(dir, f));
   const raster = /^const HOLE_RASTER = /m.test(src);
-  fs.writeFileSync(path.join(dir, 'game.js'), src + `\nconst __hr = { Hole, holeSprite, HOLE_LOOKS, HOLE_SPRITES, HOLE_SPRITE_MAX_ENTRIES, HOLE_SPRITE_MAX_PIXELS, HOLE_SPRITE_MAX_R, BOT_COLORS, ${raster ? 'HOLE_RASTER, HOLE_RASTER_META, HOLE_RASTER_DATA,' : ''} pixels: () => holeSpritePixels };\nexport { __hr };\n`);
+  fs.writeFileSync(path.join(dir, 'game.js'), src + `\nconst __hr = { Hole, holeSprite, HOLE_LOOKS, HOLE_SPRITES, HOLE_SPRITE_MAX_ENTRIES, HOLE_SPRITE_MAX_PIXELS, HOLE_SPRITE_MAX_R, BOT_COLORS, ${raster ? 'HOLE_RASTER, HOLE_RASTER_META, HOLE_RASTER_DATA,' : ''} pixels: () => holeSpritePixels, drop: () => { HOLE_SPRITES.clear(); holeSpritePixels = 0; } };\nexport { __hr };\n`);
   return dir;
 }
 
@@ -274,22 +274,26 @@ async function costChecks(dir, baseDir) {
       const p = new hr.Hole('', w / 2, h / 2, true); p.skin = 'pink'; p.radius = rp;
       const bots = Array.from({ length: 8 }, (_, i) => { const b = new hr.Hole('', w / 2 + Math.cos(i) * w * 0.35, h / 2 + Math.sin(i) * h * 0.35, false); b.skin = 'custom'; b.edgeColor = hr.BOT_COLORS[i % 6]; b.styleOverride = i % 2 ? 'crystal' : 'plasma'; b.radius = rb; return b; });
       const frame = (t) => { c.clearRect(0, 0, w, h); p.draw(c, t); bots.forEach(b => b.draw(c, t)); c.getImageData(0, 0, 1, 1); };
-      const drop = () => { hr.HOLE_SPRITES.clear(); };   // (the page's pixel counter is not read here)
+      // (the cache emptied with its pixel counter: cleared alone, the counter keeps growing past the limit and every frame repaints
+      // every sprite -- `built` proves the measured frames only stamp)
+      const keys = () => [...hr.HOLE_SPRITES.values()].map(q => q.canvas); let built = 0;
       const R = hr.HOLE_RASTER, real = R.look, canvasLook = (s) => hr.HOLE_LOOKS[s];
       const med = (a) => a.slice().sort((x, y) => x - y)[a.length >> 1];
       const T = { painted: [], canvas: [] }, build = { painted: [], canvas: [] };
       for (let rep = 0; rep < 6; rep++) for (const k of rep % 2 ? ['canvas', 'painted'] : ['painted', 'canvas']) {
-        R.look = k === 'painted' ? real : canvasLook; drop();
+        R.look = k === 'painted' ? real : canvasLook; hr.drop();
         const t0 = performance.now(); frame(1); build[k].push(performance.now() - t0);
         for (let i = 0; i < 12; i++) frame(1 + i / 60);
+        const had = new Set(keys());
         for (let i = 0; i < 60; i++) { const a = performance.now(); frame(2 + i / 60); T[k].push(performance.now() - a); }
+        built += keys().filter(q => !had.has(q)).length;
       }
       R.look = real;
-      return { view: `${w}x${h}@${dsf} r${rp}`, painted: +med(T.painted).toFixed(2), canvas: +med(T.canvas).toFixed(2), buildPainted: +med(build.painted).toFixed(1), buildCanvas: +med(build.canvas).toFixed(1), n: T.painted.length };
+      return { view: `${w}x${h}@${dsf} r${rp}`, painted: +med(T.painted).toFixed(2), canvas: +med(T.canvas).toFixed(2), buildPainted: +med(build.painted).toFixed(1), buildCanvas: +med(build.canvas).toFixed(1), n: T.painted.length, built };
     }, { w, h, dsf, rp, rb }));
     await g.close();
   }
-  out.push(report('HR-9 frame cost (you + 8 rivals, all painted): painted <= Canvas x 1.15 + 0.3 ms in every view; rebuilding all their sprites at once (the swap, a new zoom) <= the Canvas rebuild x 1.5 + 8 ms', rows.every(r => r.n >= 300 && r.painted <= r.canvas * 1.15 + 0.3 && r.buildPainted <= r.buildCanvas * 1.5 + 8), JSON.stringify(rows)));
+  out.push(report('HR-9 frame cost (you + 8 rivals, all painted): painted <= Canvas x 1.15 + 0.3 ms in every view; rebuilding all their sprites at once (the swap, a new zoom) <= the Canvas rebuild x 1.5 + 8 ms', rows.every(r => r.n >= 300 && r.built === 0 && r.painted <= r.canvas * 1.15 + 0.3 && r.buildPainted <= r.buildCanvas * 1.5 + 8), JSON.stringify(rows)));
   // the start: base vs candidate, alternating, the time until the game is up (median of 7) and what the bitmaps' decoding does after it
   const boot = async (d) => { const s = await serve({ root: d }); const t0 = Date.now(); const g = await openGame(s.url, { viewport: { width: 390, height: 844 }, mobile: true }); const r = await g.page.evaluate(() => ({ up: performance.getEntriesByType('navigation')[0].loadEventEnd, long: 0 })); await g.browser.close(); s.server.close(); return { up: r.up, all: Date.now() - t0 }; };
   const A = [], B = []; for (let i = 0; i < 7; i++) { for (const k of i % 2 ? ['b', 'a'] : ['a', 'b']) (k === 'a' ? A : B).push(await boot(k === 'a' ? baseDir : dir)); }
