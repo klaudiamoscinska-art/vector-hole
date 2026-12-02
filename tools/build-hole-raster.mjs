@@ -24,8 +24,9 @@
 //  - the seven looks of -02 also need: heart `fade` (where it fades out, in R: the sheet's milky outer band goes); disk `core` (the core's
 //    circle given by hand: Cyjan's shows on one side only); ring `solid` (px around the line: the painted colors of that part, an even edge
 //    and a clean `glow` instead of the sheet's ragged alpha) or `keep` (Aurora: the leftover arcs above and below the ring go); crown `pieces`
-//    (cut out one by one, turned to point outward and set on one circle at equal angles; `bolt`: only the nearly white lightning of a
-//    piece stays), `orbit` (Ultrafiolet: the ellipse's middle goes to the middle); `emit`: a light, so its dark haze goes; `grade`: saturation;
+//    (cut out one by one, turned to point outward and set on one circle at equal angles; `use`: the one piece to take -- Złoto's 12 flames are
+//    one, so they all stand in the ring the same way; `inner`: the crown's inner end (R), inside the ring's band also when the crown breathes
+//    out (pulse in HOLE_LOOKS); `bolt`: only the nearly white lightning of a piece stays, with a tinted light close to it), `orbit` (Ultrafiolet: the ellipse's middle goes to the middle); `emit`: a light, so its dark haze goes; `grade`: saturation;
 //  - mirror: the game paints every layer mirrored (GG-UX-03); a part whose arms would then lead the turn is stored mirrored
 //    (flip), so that in the game every arm trails its own spin (qa/holeraster1.mjs HR-3 measures it the way qa/ux3.mjs V3 does).
 // Every stored part is square, centre = the vortex's centre, R = STORE_R px (the game's largest cached radius, HOLE_SPRITE_MAX_R).
@@ -101,12 +102,12 @@ const LOOKS = {
     disk: { c: [384, 384], edge: 286, coreLum: 24, lip: [0.7, 0.76, 0.84], lipFrom: 0.6, tone: [0.92, 1.12], grade: { sat: 1.25, mul: [1, 0.98, 1] }, flip: true, q: 0.8 },
     heart: { c: [1152, 384], core: 0.31, coreLum: 30, fade: [0.43, 0.52], tone: [1.05, 1.1], grade: { sat: 1.3, mul: [1, 0.98, 1] }, flip: true, q: 0.8 },
     rim: { c: [384, 1152], band: [214, 290], solid: 18, glow: [0.45, 0.13], thick: 0.66, ext: 1.2, flip: false, q: 0.8 },
-    crown: { c: [1152, 1152], at: 1.15, inner: [1.035, 1.06], pieces: { n: 12, from: -90, tip: true, use: [0, 3, 6, 9], turn: 50, scale: 0.8, win: 80 }, ext: 1.5, flip: true, q: 0.8 } } },
+    crown: { c: [1152, 1152], at: 1.09, inner: [0.97, 1], pieces: { n: 12, from: -90, tip: true, use: 0, turn: 50, scale: 0.88, win: 80 }, ext: 1.5, flip: true, q: 0.8 } } },
   storm: { sheet: 'biala-plazma.png', parts: {
     disk: { c: [384, 384], edge: 287, coreLum: 24, lip: [0.66, 0.6, 0.52], lipFrom: 0.64, tone: [1.15, 1.04], flip: true, q: 0.8 },
     heart: { c: [1152, 384], core: 0.31, coreLum: 30, fade: [0.43, 0.52], tone: [1.3, 1.15], flip: true, q: 0.8 },
-    rim: { c: [384, 1152], band: [214, 290], solid: 26, glow: [0.3, 0.12], thick: 0.66, ext: 1.18, flip: false, q: 0.8 },
-    crown: { c: [1152, 1152], at: 1.185, pieces: { n: 6, from: -90, scale: 0.5, stretch: [1, 0.8], win: 74, bolt: [0.5, 0.92], haze: 0.4, tint: [[0.8, 0.6, 1], [0.5, 1, 1], [0.8, 0.6, 1], [0.5, 1, 1], [0.8, 0.6, 1], [0.5, 1, 1]] }, ext: 1.34, flip: false, q: 0.8 } } },
+    rim: { c: [384, 1152], band: [214, 290], solid: 26, glow: [0.3, 0.12], thick: 0.74, tone: [0.74, 1.2], ext: 1.18, flip: false, q: 0.8 },
+    crown: { c: [1152, 1152], at: 1.165, pieces: { n: 6, from: -90, scale: 0.5, stretch: [0.94, 1.05], win: 76, bolt: [0.6, 0.9], haze: [0.8, 0.3, 0.75], tint: [[0.6, 0.46, 1], [0.31, 0.94, 0.98], [0.6, 0.46, 1], [0.31, 0.94, 0.98], [0.6, 0.46, 1], [0.31, 0.94, 0.98]] }, ext: 1.34, flip: false, q: 0.8 } } },
   aurora: { sheet: 'aurora-finalu.png', parts: {
     disk: { c: [384, 384], edge: 292, coreLum: 24, lip: [0.94, 0.7, 0.62], lipFrom: 0.58, tone: [1.1, 1.04], flip: true, q: 0.8 },
     heart: { c: [1152, 384], core: 0.31, coreLum: 30, fade: [0.46, 0.56], flip: true, q: 0.8 },
@@ -116,7 +117,7 @@ const LOOKS = {
     disk: { c: [384, 384], edge: 291, coreLum: 30, lip: [0.72, 0.72, 0.66], lipFrom: 0.62, tone: [1.02, 1.08], grade: { sat: 1.08 }, flip: true, q: 0.8 },
     heart: { c: [1152, 384], core: 0.31, coreLum: 30, fade: [0.45, 0.55], tone: [1, 1.15], flip: true, q: 0.8 },
     rim: { c: [384, 1152], band: [224, 284], solid: 22, glow: [0.32, 0.12], thick: 0.64, grade: { sat: 0.92 }, ext: 1.2, flip: false, q: 0.8 },
-    crown: { c: [1152, 1152], at: 1.27, pieces: { n: 6, from: -90, dir: [-90, 90, -90, 90, -90, 90], scale: 0.62, stretch: [1.4, 0.86], win: 60 }, ext: 1.46, flip: false, q: 0.8 } } }
+    crown: { c: [1152, 1152], at: 1.22, pieces: { n: 6, from: -90, dir: [-90, 90, -90, 90, -90, 90], scale: 0.78, stretch: [1.3, 0.92], win: 64 }, tone: [0.85, 1.12], grade: { sat: 1.35 }, ext: 1.46, flip: false, q: 0.8 } } }
 };
 
 const sheets = {};
@@ -291,10 +292,10 @@ await page.evaluate((STORE_R) => {
         if (o.inner) k *= smooth(o.inner[0], o.inner[1], r);
         if (k <= 0) return null;
         const t = sample(s, cen[j][0] + px * co - py * si, cen[j][1] + px * si + py * co);
-        if (p.bolt) {   // lightning: only what is nearly white stays, the blot of haze behind it becomes a faint light in the bolt's own tint
+        if (p.bolt) {   // lightning: only what is nearly white stays, of the blot of haze behind it the part near the bolt (by lightness) becomes a light in the bolt's own tint
           const a = t[3]; if (a <= 0) return null;
-          const c = t.map(x => x / a), core = smooth(p.bolt[0], p.bolt[1], (c[0] + c[1] + c[2]) / 3 * a), w = Math.max(core, p.haze * smooth(0.3, 0.95, a));
-          return w <= 0 ? null : [0, 0, k * w, null, [0, 1, 2].map(n => c[n] + (p.tint[j][n] - c[n]) * (1 - core * 0.85)).concat(1)];
+          const c = t.map(x => x / a), l = (c[0] + c[1] + c[2]) / 3 * a, core = smooth(p.bolt[0], p.bolt[1], l), w = Math.max(core, p.haze[0] * smooth(p.haze[1], p.haze[2], l));
+          return w <= 0 ? null : [0, 0, k * w, null, [0, 1, 2].map(n => c[n] + (p.tint[j][n] - c[n]) * (1 - core)).concat(1)];
         }
         return [0, 0, k, null, t];
       };
