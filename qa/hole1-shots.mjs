@@ -27,7 +27,10 @@ function sheetRoot(root, name) {
   const dir = path.join(DIR, '.sheet-' + name);
   fs.mkdirSync(dir, { recursive: true });
   for (const f of ['index.html', 'style.css']) fs.copyFileSync(path.join(root, f), path.join(dir, f));
-  fs.writeFileSync(path.join(dir, 'game.js'), fs.readFileSync(path.join(root, 'game.js'), 'utf8') + '\nexport { Hole as __qaHole };\n');
+  // game.js's static imports (the bitmap modules) next to it; GG-HOLE-RASTER-01: __qaHoleRaster = its bitmaps (null before it)
+  const src = fs.readFileSync(path.join(root, 'game.js'), 'utf8');
+  for (const m of src.matchAll(/^import .* from '\.\/([\w-]+\.js)';/gm)) fs.copyFileSync(path.join(root, m[1]), path.join(dir, m[1]));
+  fs.writeFileSync(path.join(dir, 'game.js'), src + `\nconst __qaHR = ${/^const HOLE_RASTER = /m.test(src) ? 'HOLE_RASTER' : 'null'};\nexport { Hole as __qaHole, __qaHR as __qaHoleRaster };\n`);
   return dir;
 }
 
@@ -35,6 +38,8 @@ function sheetRoot(root, name) {
 async function sheet(page, file, W, H, cells, title) {
   const png = await page.evaluate(async ({ W, H, cells, title }) => {
     const m = await import(document.querySelector('script[type="module"][src]').src);
+    const HR = m.__qaHoleRaster;   // the painted looks: wait until every one is decoded
+    if (HR) { HR.look('horizon'); for (let i = 0; i < 200 && !(Object.keys(HR.looks).length === 3 && Object.values(HR.looks).every(l => l.status === 'ready')); i++) await new Promise(r => setTimeout(r, 25)); }
     const dpr = 2;
     const cv = document.createElement('canvas');
     cv.width = W * dpr; cv.height = H * dpr;
@@ -155,7 +160,7 @@ async function shots(root, name) {
     await g.page.waitForFunction(() => window.game && window.__qaBridge && window.__qaBridge.ready && window.game.state);
     // Warsztat first (the live menu), then the frozen rounds.
     await g.page.evaluate(() => document.getElementById('btnNavWarsztat').click());
-    await g.page.waitForTimeout(900);
+    await g.page.waitForTimeout(1600);   // (the bitmap looks decode meanwhile)
     await g.page.screenshot({ path: path.join(DIR, `workshop-${frame}-${name}.png`) });
     for (const scene of SCENES) {
       if (scene[5] === 0 && frame !== 'iphone') continue;

@@ -25,6 +25,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { serve, openGame, veteranSave, report, revisionFile, ARENA_BOT, QA_RANDOM, frozenDateScript, ROOT, OUT, isMain } from './lib.mjs';
+import { NO_BITMAPS } from './city2.mjs';
 
 export const UX3_BASE_REV = '339ec77d0c9a91a868ed3c7215e172c24f22bff1';
 const DIR = path.join(OUT, 'ux3');
@@ -50,7 +51,9 @@ function snapshot(name, files, exportExtra) {
 }
 const RUNTIME = ['index.html', 'style.css', 'game.js'];
 const baseFiles = () => Object.fromEntries(RUNTIME.map(f => [f, revisionFile(UX3_BASE_REV, f)]));
-const candFiles = () => Object.fromEntries(RUNTIME.map(f => [f, fs.readFileSync(path.join(ROOT, f))]));
+// (GG-HOLE-RASTER-01: with the bitmap modules game.js imports -- a snapshot without them never boots)
+const candModules = () => [...fs.readFileSync(path.join(ROOT, 'game.js'), 'utf8').matchAll(/^import .* from '\.\/([\w-]+\.js)';/gm)].map(m => m[1]);
+const candFiles = () => Object.fromEntries([...RUNTIME, ...candModules()].map(f => [f, fs.readFileSync(path.join(ROOT, f))]));
 
 async function veteranPage(url, opts = {}, settings = {}) {
   const g = await openGame(url, opts);
@@ -575,7 +578,8 @@ async function overdriveChecks(baseUrl, candUrl) {
 /* ===================================================================== V */
 async function vortexChecks(baseUrl, candUrl) {
   const out = [];
-  const baseSrc = String(revisionFile(UX3_BASE_REV, 'game.js')), candSrc = fs.readFileSync(path.join(ROOT, 'game.js'), 'utf8');
+  // (line ends normalized: a Windows checkout with autocrlf has CRLF, git show has LF)
+  const lf = (t) => String(t).replace(/\r\n/g, '\n'), baseSrc = lf(revisionFile(UX3_BASE_REV, 'game.js')), candSrc = lf(fs.readFileSync(path.join(ROOT, 'game.js'), 'utf8'));
   // V1 static: look data, drawBody, stampHoleLayer and paintHoleLayer are the base's
   {
     const between = (s, a, b) => { const i = s.indexOf(a), j = s.indexOf(b, i + a.length); return i < 0 || j < 0 ? null : s.slice(i, j); };
@@ -598,15 +602,18 @@ async function vortexChecks(baseUrl, candUrl) {
     const hsDiff = hs(candSrc).split('\n').filter(l => !hs(baseSrc).split('\n').includes(l)).filter(l => !/^\s*\/\//.test(l)).map(l => l.trim());
     const calls = { paint: (candSrc.match(/paintHoleLayer\(/g) || []).length, sprite: (candSrc.match(/holeSprite\(/g) || []).length };
     out.push(report('V1 static: HOLE_LOOKS (every spin, color, radius, flow), paintHoleLayer(), stampHoleLayer(), Hole.drawBody() and the accretion disk are byte-identical to the base; the 10 looks keep their spin arrays', diff.length === 0 && sb.length === 10 && JSON.stringify(sb) === JSON.stringify(sc), JSON.stringify({ differs: diff, spins: sc })));
-    out.push(report('V1 static: holeSprite() differs from the base only by `c.scale(-1, 1)` (the mirror, before painting, inside the cached sprite); paintHoleLayer is called only there and holeSprite only by stampHoleLayer -- no unmirrored path (Warsztat, rivals, swallowed rivals use the same stamps)',
-      JSON.stringify(hsDiff) === JSON.stringify(['c.scale(-1, 1);']) && calls.paint === 2 && calls.sprite === 2, JSON.stringify({ hsDiff, calls })));
+    // GG-HOLE-RASTER-01: the look painted is HOLE_RASTER.look(style) -- HOLE_LOOKS[style], or the same look drawn from its bitmaps (qa/holeraster1.mjs)
+    const RASTER_LINE = "paintHoleLayer(c, layer, r, HOLE_RASTER.look(style), holePalette(col || '#9875FF'));", hsMirror = hsDiff.filter(l => l !== RASTER_LINE);
+    out.push(report('V1 static: holeSprite() differs from the base only by `c.scale(-1, 1)` (the mirror, before painting, inside the cached sprite) and the look it paints (GG-HOLE-RASTER-01); paintHoleLayer is called only there and holeSprite only by stampHoleLayer -- no unmirrored path (Warsztat, rivals, swallowed rivals use the same stamps)',
+      JSON.stringify(hsMirror) === JSON.stringify(['c.scale(-1, 1);']) && calls.paint === 2 && calls.sprite === 2, JSON.stringify({ hsDiff, calls })));
   }
   // V2 pixels: every layer of every look = the base's mirror image; handedness
   const bDir = snapshot('base-x', baseFiles(), true), cDir = snapshot('cand-x', candFiles(), true);
   const bs = await serve({ root: bDir }), cs = await serve({ root: cDir });
   const LAYERS = ['under', 'inner', 'flow', 'rim', 'crown', 'ring'];
   const grab = async (u) => {
-    const g = await openGame(u, { viewport: { width: 390, height: 844 } });
+    // (the Canvas looks: the bitmaps of GG-HOLE-RASTER-01 fail here; the painted arms are measured the same way in qa/holeraster1.mjs HR-3)
+    const g = await openGame(u, { viewport: { width: 390, height: 844 }, initScript: NO_BITMAPS });
     const r = await g.page.evaluate(async (LAYERS) => {
       const ns = await import(document.querySelector('script[type="module"][src]').src);
       const looks = Object.keys(ns.HOLE_LOOKS), out = {};

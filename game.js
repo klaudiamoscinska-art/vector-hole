@@ -15,6 +15,7 @@ import { RM_TEX_512 } from './rm-tex-512.js';
 import { OBJECT_RASTER_2PX } from './objects-raster-2.js';
 import { OBJECT_RASTER_3PX } from './objects-raster-3.js';
 import { CITY_RASTER_META, CITY_RASTER_DATA } from './city-raster.js';
+import { HOLE_RASTER_META, HOLE_RASTER_DATA } from './hole-raster.js';
 
 /* =========================================================
    GLITCH GULP (until 2026-11: Vector Hole)
@@ -8037,7 +8038,7 @@ function holeSprite(style, layer, col, devR) {
   // turn instead). The live strokes (look.live), the accretion disk and
   // everything being swallowed are drawn per frame and are not mirrored.
   c.scale(-1, 1);
-  paintHoleLayer(c, layer, r, HOLE_LOOKS[style], holePalette(col || '#9875FF'));
+  paintHoleLayer(c, layer, r, HOLE_RASTER.look(style), holePalette(col || '#9875FF'));
   sprite = { canvas, half, r };
   HOLE_SPRITES.set(key, sprite);
   holeSpritePixels += canvas.width * canvas.height;
@@ -8060,6 +8061,75 @@ function stampHoleLayer(ctx, style, layer, col, devR, r, rot, scale = 1) {
 
 /** Cheap stable per-object phase so neighbours don't bob in sync. */
 function artSeed(x, y) { return ((x * 0.013 + y * 0.029) % (Math.PI * 2)); }
+
+/* GG-HOLE-RASTER-01: three looks painted from bitmaps (hole-raster.js): Horyzont, Gorący Róż, Kryształ. A look is drawn either whole
+   from its bitmaps or whole by HOLE_LOOKS -- never mixed: until every picture of a look is decoded (and for good when one fails)
+   it stays the Canvas look; when the last one arrives the look's cached sprites are dropped at once and painted anew.
+   The bitmap look is the same look object (ext, spin, flow, pulse -- nothing but the picture changes) whose disk / inner / rim / crown
+   stamp a bitmap into the cached sprite, so the layer painter (the black disk clipped to R, the gravity well, rim + crown = ring), the
+   mirror of GG-UX-03 and every size limit of the cache hold for both. The bitmaps are stored so that, mirrored, every arm trails its
+   own spin. Another color than the skin's own (a rival's) keeps the bitmap's lightness and takes the color, once, while the sprite is
+   made: a frame only stamps. Looks only. */
+const HOLE_RASTER_OWN = { horizon: '#50F0FA', plasma: '#FF54AD', crystal: '#8ce8ff' };   // the color each look was painted in
+// Keeping the lightness turns a dark gold olive: a gold rival takes a warmer hue and a warm light on top, [color, light].
+const HOLE_RASTER_WARM = { '#efcb63': ['#FFAE24', 'rgba(255, 206, 110, 0.35)'] };
+const HOLE_RASTER = {
+  looks: {},        // style -> { status: 'loading' | 'ready' | 'failed', img: { disk, heart, rim, crown } }
+  started: false, scratch: null,
+  /** The first vortex sprite asked for decodes its own look at once; the other looks follow, one at a time. */
+  start(first) {
+    this.started = true;
+    const rest = Object.keys(HOLE_RASTER_DATA).filter(k => k !== first);
+    if (HOLE_RASTER_DATA[first]) this.load(first);
+    rest.forEach((k, i) => setTimeout(() => this.load(k), 250 + i * 250));
+  },
+  load(style) {
+    if (this.looks[style]) return;
+    const L = this.looks[style] = { status: 'loading', img: {}, look: null };
+    try {
+      const jobs = Object.entries(HOLE_RASTER_DATA[style]).map(([part, url]) => {
+        const im = L.img[part] = new Image();
+        im.src = url;
+        return typeof im.decode === 'function' ? im.decode() : new Promise((res, rej) => { im.onload = res; im.onerror = rej; });
+      });
+      Promise.all(jobs).then(() => {
+        L.look = this.make(style, L.img);
+        L.status = 'ready';
+        for (const [key, s] of HOLE_SPRITES) if (key.startsWith(style + '|')) { HOLE_SPRITES.delete(key); holeSpritePixels -= s.canvas.width ** 2; }
+      }).catch(() => { L.status = 'failed'; L.img = {}; });
+    } catch (e) { L.status = 'failed'; L.img = {}; }
+  },
+  /** The look to paint `style` with: the bitmap one when it is whole, else HOLE_LOOKS[style]. */
+  look(style) {
+    if (!this.started) this.start(style);
+    const L = this.looks[style];
+    return L && L.status === 'ready' ? L.look : HOLE_LOOKS[style];
+  },
+  make(style, img) {
+    const look = Object.create(HOLE_LOOKS[style]), stamp = (part) => (c, R, ...a) => this.stamp(c, R, style, part, img[part], a[a.length - 1].c);
+    look.disk = stamp('disk'); look.inner = stamp('heart'); look.rim = stamp('rim');
+    look.crown = img.crown ? stamp('crown') : undefined;
+    return look;
+  },
+  stamp(c, R, style, part, im, col) {
+    const half = HOLE_RASTER_META.half[style][part] * R / HOLE_RASTER_META.r, s = half * 2;
+    const twice = part === 'rim' && R < 48 ? 2 : 1;   // a small vortex: the thin ring stamped twice, so its edge still reads
+    c.imageSmoothingQuality = 'high';
+    if (col.toLowerCase() === HOLE_RASTER_OWN[style].toLowerCase() || style === 'horizon') { for (let i = 0; i < twice; i++) c.drawImage(im, -half, -half, s, s); return; }
+    const n = Math.ceil(s), t = this.scratch || (this.scratch = document.createElement('canvas'));
+    t.width = t.height = n;   // (also clears it)
+    const g = t.getContext('2d');
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(im, 0, 0, n, n);
+    g.globalCompositeOperation = 'color';
+    const warm = HOLE_RASTER_WARM[col.toLowerCase()];
+    g.fillStyle = warm ? warm[0] : col; g.fillRect(0, 0, n, n);
+    if (warm) { g.globalCompositeOperation = 'soft-light'; g.fillStyle = warm[1]; g.fillRect(0, 0, n, n); }
+    g.globalCompositeOperation = 'destination-in';
+    g.drawImage(im, 0, 0, n, n);
+    for (let i = 0; i < twice; i++) c.drawImage(t, -half, -half, s, s);
+  }
+};
 
 /* ----------------------- Screen art (hub city, district tiles, daily map, power demos) -----------------------
    Player feedback: the meta screens were flat text panels ("mało
