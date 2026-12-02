@@ -39,7 +39,7 @@ async function sheet(page, file, W, H, cells, title) {
   const png = await page.evaluate(async ({ W, H, cells, title }) => {
     const m = await import(document.querySelector('script[type="module"][src]').src);
     const HR = m.__qaHoleRaster;   // the painted looks: wait until every one is decoded
-    if (HR) { HR.look('horizon'); for (let i = 0; i < 200 && !(Object.keys(HR.looks).length === 3 && Object.values(HR.looks).every(l => l.status === 'ready')); i++) await new Promise(r => setTimeout(r, 25)); }
+    if (HR) { const want = SKINS.map(s => s.id).map(id => { const h = new m.__qaHole('', 0, 0, true); h.skin = id; return h.lookOf().style; }); for (const k of want) HR.look(k); for (let i = 0; i < 200 && Object.values(HR.looks).some(l => l.status === 'loading'); i++) await new Promise(r => setTimeout(r, 25)); }
     const dpr = 2;
     const cv = document.createElement('canvas');
     cv.width = W * dpr; cv.height = H * dpr;
