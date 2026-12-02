@@ -9060,6 +9060,16 @@ function cityRasterBack(g, D, geo, progress) {
 /** The monorail's height: a little over a quarter of the sky. */
 const cityRasterRailY = (geo) => geo.ground - geo.skyH * 0.28;
 
+/** One sky bridge on the still layer: its ends go a little into both walls (the buildings are drawn over them), or -- `front`, over a
+ *  misty next building's shape -- it is cut to the gap. Lit: the same picture laid over once more as light. */
+function cityRasterBridge(g, D, q, alpha, front = false) {
+  const BR = CITY_RASTER_META.stage.bridge, e = front ? 0 : 2, x = Math.round((q.x0 - e) * D), x1 = Math.round((q.x1 + e) * D), h = Math.max(2, Math.round(q.bh * D)), y = Math.round(q.y * D);
+  const strip = cityRasterStrip('bridge', CITY_RASTER.img.stage.bridge, 'x', h * BR.w / BR.h, h, x1 - x);
+  g.globalAlpha = alpha; g.drawImage(strip, x, y);
+  g.globalCompositeOperation = 'lighter'; g.globalAlpha = alpha * 0.6; g.drawImage(strip, x, y);
+  g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
+}
+
 /** The layer in front of the sky effects: the waterfront (dimmed until the
  *  streets light up, stage 2) and the quay under it, the tower (a misty silhouette
  *  until LVL 6), the monorail's track and the sky bridges behind the buildings (stage 4), the
@@ -9104,16 +9114,8 @@ function cityRasterFront(g, D, geo, l2, l6, l4, art, bridges) {
       }
     }
     for (let i = 0, a = 0; a < W; i++) { const b = Math.round((i + 1) * tw); if (b > a) g.drawImage(st.track, a, top, b - a, hg); a = Math.max(b, a + 1); art.track = (art.track || 0) + 1; }
-    // the sky bridges, behind the buildings: their ends go a little into both walls
-    const BR = M.stage.bridge;
-    bridges.forEach(q => {
-      const x = Math.round((q.x0 - 2) * D), x1 = Math.round((q.x1 + 2) * D), h = Math.max(2, Math.round(q.bh * D));
-      const strip = cityRasterStrip('bridge', st.bridge, 'x', h * BR.w / BR.h, h, x1 - x), y = Math.round(q.y * D);
-      g.drawImage(strip, x, y);
-      // (lit: the same picture laid over once more as light)
-      g.globalCompositeOperation = 'lighter'; g.globalAlpha = l4 * 0.6; g.drawImage(strip, x, y);
-      g.globalCompositeOperation = 'source-over'; g.globalAlpha = l4;
-    });
+    // the sky bridges, behind the buildings
+    bridges.forEach(q => cityRasterBridge(g, D, q, l4));
     g.globalAlpha = 1;
   }
   geo.list.forEach(b => {
@@ -9121,6 +9123,8 @@ function cityRasterFront(g, D, geo, l2, l6, l4, art, bridges) {
     if (b.state !== 'built') cityRasterSilhouette(g, 'b' + b.s.buildRank + '.' + b.n, (tg) => cityRasterSegs(tg, b, dev, b.n + 2, -dev.xd, -top), dev.xd, top, dev.wd, hh, 0.5);
     if (b.state !== 'ghost') cityRasterSegs(g, b, dev, b.segs);
   });
+  // (a misty next building is only a shape in the fog: the link in its gap stays in front of it)
+  if (l4 > 0) bridges.forEach(q => { if (q.misty) cityRasterBridge(g, D, q, l4, true); });
   if (l2 > 0) {
     // the lamp heads, cut from the waterfront, stand in front of the buildings once the streets are lit
     g.globalAlpha = l2;
@@ -9241,7 +9245,7 @@ function cityRasterBridgePlan(geo, blocks) {
     const bh = clamp(Math.min(A.floorH, B.floorH) * 0.9, 8, 12);
     const top = Math.max(A.bodyTop + A.floorH * 0.6, B.bodyTop + B.floorH * 0.6);
     let low = geo.ground - 26, misty = 0;
-    // (a misty next building is only a shape in the fog: a link may run behind it, one clear of it goes first)
+    // (a misty next building is only a shape in the fog: one clear of it goes first)
     boxes.forEach((o, q) => { if (all[q].state === 'ghost') { if (o.l < x1 && o.r > x0 && o.t < low) misty = 1; } else if (all[q] !== A && all[q] !== B && o.l < x1 - 1 && o.r > x0 + 1) low = Math.min(low, o.t - 3); });
     blocks.forEach(o => { if (o.l < x1 && o.r > x0) low = Math.min(low, o.t - 3); });
     const free = [];
@@ -9251,11 +9255,11 @@ function cityRasterBridgePlan(geo, blocks) {
     }
     // (one link a little over the middle of the free heights, or two a good way apart)
     const a = free[Math.floor(free.length * 0.2)], two = free.filter(y => y >= a + bh * 2.2);
-    if (free.length) found.push({ x0, x1, ys: two.length ? [a, two[Math.floor(two.length * 0.5)]] : [free[Math.floor(free.length * 0.4)]], bh, score: Math.min(span, 60) - misty * 30, k: i * 0.3 });
+    if (free.length) found.push({ x0, x1, ys: two.length ? [a, two[Math.floor(two.length * 0.5)]] : [free[Math.floor(free.length * 0.4)]], bh, misty, score: Math.min(span, 60) - misty * 30, k: i * 0.3 });
   }
   const gaps = [];
   found.sort((a, b) => b.score - a.score).forEach(q => { if (gaps.length < 3 && !gaps.some(p => p.x0 < q.x1 + geo.w * 0.03 && p.x1 > q.x0 - geo.w * 0.03)) gaps.push(q); });
-  return gaps.flatMap(q => q.ys.map((y, n) => ({ x0: q.x0, x1: q.x1, y, bh: q.bh, k: q.k + n * 0.5 })));
+  return gaps.flatMap(q => q.ys.map((y, n) => ({ x0: q.x0, x1: q.x1, y, bh: q.bh, misty: q.misty, k: q.k + n * 0.5 })));
 }
 
 /** Stage 4: a light running along each sky bridge (the bridges are in the still layer, behind the buildings). */

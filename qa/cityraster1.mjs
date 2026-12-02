@@ -450,14 +450,22 @@ const SIGN_RUN = async (list) => {
         if (!own) bad.push('H not centred on its own visible facade @' + s.l.toFixed(0));
       });
       // the bridges: what of each is seen (not behind a building drawn later), and what it runs in front of
-      let seen = 0; const bridges = [];
+      let seen = 0; const bridges = [], shown = new Set();
       f.bridge.forEach(s => {
         B.forEach(b => { if ((s.over || s.n > b.n) && cross(b, s, 1)) bad.push('bridge in front of a building @' + s.l.toFixed(0)); });
         const my = (s.t + s.b) / 2; let best = [0, 0], x0 = null;
         for (let x = s.l; x <= s.r + 0.5; x += 0.5) { const hid = x > s.r || B.some(b => x > b.l && x < b.r && my > b.t && my < b.b); if (!hid) { if (x0 == null) x0 = x; } else if (x0 != null) { if (x - x0 > best[1] - best[0]) best = [x0, x]; x0 = null; } }
         const vis = { l: best[0], r: best[1], t: s.t, b: s.b };
-        if (best[1] - best[0] >= 12) seen++;
-        bridges.push([Math.round(best[0]), Math.round(best[1]), Math.round(s.t), Math.round(s.b - s.t)]);
+        // (seen = at least 12 px of it in the open and glowing: a fifth of those pixels bright, r + g + b > 300 -- fog over it would dim it)
+        let glow = 0;
+        if (best[1] - best[0] >= 12) {
+          const K = cv.width / cv.clientWidth, d = cv.getContext('2d').getImageData(Math.round(vis.l * K), Math.round(s.t * K), Math.round((vis.r - vis.l) * K), Math.max(1, Math.round((s.b - s.t) * K))).data;
+          for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 300) glow++;
+          glow /= d.length / 4;
+        }
+        const key = s.l.toFixed(1) + '|' + s.t.toFixed(1);
+        if (glow >= 0.2 && !shown.has(key)) { shown.add(key); seen++; }
+        bridges.push([Math.round(best[0]), Math.round(best[1]), Math.round(s.t), +glow.toFixed(2)]);
         if (solid.some(q => cross(q, vis))) bad.push('bridge over a sign @' + s.l.toFixed(0));
       });
       out.push({ L, c, sector, raster: cv.__cityRaster, buildings: B.length, v: f.v.length, h: f.h.length, seen, bridges, bad });
@@ -487,15 +495,15 @@ async function signChecks(url) {
     await g.page.waitForFunction(() => document.getElementById('hubCityCanvas').__cityRaster === true, null, { timeout: 8000 }).catch(() => {});
     await wait(400);
     const list = [];
-    for (const L of [3, 4, 5, 6]) for (const c of L === 6 ? [0] : [0, 50, 99]) list.push([L, c, 'center']);
+    for (const L of [3, 4, 5, 6]) for (const c of L === 6 ? [0] : [0, 30, 50, 75, 99]) list.push([L, c, 'center']);
     const C = await g.page.evaluate(SIGN_RUN, list);
     const S = await g.page.evaluate(SIGN_RUN, [[9, 0, 'shore'], [9, 60, 'shore'], [10, 0, 'shore'], [11, 0, 'shore'], [12, 0, 'shore']]);
     const tag = `${w}x${h} DPR ${dsf}`, big = h >= 700, brief = (r) => JSON.stringify(r.map(x => [x.sector[0] + x.L + '/' + x.c, 'b' + x.buildings, 'v' + x.v, 'h' + x.h, 'br' + x.seen, ...new Set(x.bad)]));
     const all = [...C, ...S], signBad = (x) => x.bad.filter(m => /^[VH] /.test(m)).length, brBad = (x) => x.bad.filter(m => /^bridge/.test(m)).length;
     out.push(report(`CR-9 ${tag}: every sign belongs to one building (Centrum LVL 3-6, Drugi brzeg LVL 9-12): a vertical one's brackets touch its own wall and it lies on no neighbour, a horizontal one is centred on its own visible facade (its windows)`,
       all.every(x => x.raster === true && x.buildings >= 3 && !signBad(x)) && (!big || C.every(x => x.v + x.h >= 2)), brief(all)));
-    out.push(report(`CR-9 ${tag}: the sky bridges never run in front of a building or over a sign${big ? ', and at least one is clearly seen (>= 12 px) at LVL 4, 5 and 6' : ''}; none at LVL 3`,
-      C.every(x => !brBad(x) && (x.L >= 4 || !x.bridges.length) && (!big || x.L < 4 || x.seen >= 1)), JSON.stringify(C.map(x => [x.L + '/' + x.c, x.seen, x.bridges, ...new Set(x.bad.filter(m => /^bridge/.test(m)))]))));
+    out.push(report(`CR-9 ${tag}: the sky bridges never run in front of a building or over a sign${big ? ', and at least one is clearly seen (>= 12 px, glowing) at LVL 4, 5 and 6' : ''}; none at LVL 3`,
+      C.every(x => !brBad(x) && (x.L >= 4 || !x.bridges.length) && (!big || x.L < 4 || x.seen >= 1)), JSON.stringify(C.map(x => [x.L + '/' + x.c, x.seen, x.bridges.slice(0, 4), ...new Set(x.bad.filter(m => /^bridge/.test(m)))]))));
     const b7 = await g.page.evaluate(SHORE7_RUN);
     if (h >= 700) out.push(report(`CR-9 ${tag}: Drugi brzeg LVL 7 is bright enough to read: the standing buildings' box is at least ${SHORE7_LIT * 100}% lit, mean >= ${SHORE7_MEAN}`, b7.raster === true && b7.lit >= SHORE7_LIT && b7.mean >= SHORE7_MEAN, JSON.stringify({ lit: +b7.lit.toFixed(4), mean: +b7.mean.toFixed(1) })));
     out.push(report(`CR-9 ${tag}: no runtime errors`, g.errors.length === 0, g.errors.slice(0, 2).join(' | ')));
