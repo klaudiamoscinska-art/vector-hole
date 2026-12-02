@@ -6,14 +6,14 @@
 // (top left = disk, top right = heart, bottom left = ring, bottom right = crown; the parts differ in size and are not centred).
 // Dev-only (needs the Playwright install the qa/ suites use); not shipped.
 //   node tools/build-hole-raster.mjs --sheets=<dir with the three PNGs> [--out=<dir for the work files>] [--check]
-// What it does (nothing is repainted: every step is a measure, a resample, an alpha clean-up or a crop):
+// What it does (nothing is repainted: every step is a measure, a resample, an alpha clean-up, a crop or a tone curve):
 //  - alpha: the sheets' alpha 1-15 noise goes (A_OFF), alpha 16-63 is ramped back in so the glows keep a soft end, 253 becomes 255;
 //    the stored alpha has steps of A_STEP (WebP keeps alpha lossless: this halves the glows' weight). The module has to stay small:
 //    the release check keeps 26 releases in 400 MB (qa/release.mjs L1), which leaves about 260 KB for it;
 //  - disk: its own centre and the centre of its black core are measured; the picture is resampled so that BOTH sit on the middle
 //    (the centre is the core's inside it and slides to the disk's outside it), cut inside the painted ring (Horyzont) / inside the ragged
 //    edge (Roz) and stretched to R + a margin: an opaque square without alpha -- the game clips it to the circle R; `lip`: the shadow the ring casts into
-//    the pit (Roz, Krysztal: without it the ring melts into a disk of the same color);
+//    the pit (Roz, Krysztal: without it the ring melts into a disk of the same color); `tone`: their contrast (darker pit, brighter ring);
 //  - heart: centred on its black core, scaled so that the core has `core` radii, faded out between 0.58 and 0.715 R;
 //  - ring: a centre line is fitted (circle + ellipse, robust) and the picture unwrapped to it, so the line is a circle at 1 R;
 //    `thick` stretches or squeezes the band's width around that line;
@@ -43,7 +43,10 @@ const SHA = {
 // Per look: the sheet and the parts. c = the part's rough centre in the sheet (px); q = WebP quality; then
 //  disk  edge: the radius (px) that becomes R; ring: the painted ring is looked for between these radii; coreLum: the core ends
 //        where the picture gets brighter
-//        lip: how much of R, G, B the ring's shadow takes at the edge (tinted, so the white glints don't turn gray)
+//        lip: how much of R, G, B the ring's shadow takes at the edge (tinted, so the white glints don't turn gray); lipFrom: the radius
+//        (R) where that shadow starts (0.7)
+//  any part  tone: [gamma, gain]: every pixel's color x gain x lightness^(gamma - 1) -- dark parts get darker, glints stay, the overflow
+//        turns white
 //  heart core: the black core's radius in R
 //  rim   band: the radii (px) the line is looked for in; thick: band width factor; ext: how far (R) the stored picture reaches
 //  crown at: the line's radius (R); shards + scale + win: Krysztal's shards
@@ -53,14 +56,14 @@ const LOOKS = {
     heart: { c: [934, 316], core: 0.36, coreLum: 30, flip: true, q: 0.82 },
     rim: { c: [320, 940], band: [196, 236], light: true, thick: 1.5, ext: 1.24, flip: false, q: 0.8 } } },
   plasma: { sheet: 'arkusz-roz.png', parts: {
-    disk: { c: [383, 383], edge: 291, coreLum: 24, lip: [0.36, 0.5, 0.3], flip: true, q: 0.86 },
-    heart: { c: [1154, 383], core: 0.24, coreLum: 30, flip: true, q: 0.82 },
-    rim: { c: [386, 1154], band: [205, 320], thick: 0.62, ext: 1.24, flip: false, q: 0.8 },
+    disk: { c: [383, 383], edge: 291, coreLum: 24, lip: [0.78, 0.9, 0.62], lipFrom: 0.54, tone: [1.1, 1.05], flip: true, q: 0.86 },
+    heart: { c: [1154, 383], core: 0.34, coreLum: 30, flip: true, q: 0.82 },
+    rim: { c: [386, 1154], band: [205, 320], thick: 0.56, tone: [1, 1.12], ext: 1.24, flip: false, q: 0.8 },
     crown: { c: [1153, 1151], band: [225, 310], at: 1.22, thick: 0.72, ext: 1.38, flip: false, q: 0.8 } } },
   crystal: { sheet: 'arkusz-4.png', parts: {
-    disk: { c: [340, 301], edge: 211, coreLum: 40, lip: [0.5, 0.3, 0.18], flip: true, q: 0.86 },
-    heart: { c: [910, 299], core: 0.32, coreLum: 60, flip: false, q: 0.82 },
-    rim: { c: [338, 894], band: [140, 212], thick: 0.62, ext: 1.2, flip: false, q: 0.8 },
+    disk: { c: [340, 301], edge: 211, coreLum: 40, lip: [0.7, 0.55, 0.42], lipFrom: 0.62, tone: [1.6, 1.05], flip: true, q: 0.86 },
+    heart: { c: [910, 299], core: 0.32, coreLum: 60, tone: [1.4, 1.15], flip: false, q: 0.82 },
+    rim: { c: [338, 894], band: [140, 212], thick: 0.62, tone: [0.95, 1.18], ext: 1.2, flip: false, q: 0.8 },
     crown: { c: [915, 895], shards: 8, at: 1.255, scale: 0.62, win: 72, ext: 1.48, flip: false, q: 0.8 } } }
 };
 
@@ -161,7 +164,7 @@ await page.evaluate((STORE_R) => {
   };
   const smooth = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
   /** A square picture reaching `ext` R: map(x, y in R) -> [source x, source y, alpha factor]; 4 x 4 samples per pixel. */
-  const paint = (s, ext, map, flip, opaque) => {
+  const paint = (s, ext, map, flip, opaque, tone) => {
     const half = Math.ceil(STORE_R * ext), size = half * 2, c = document.createElement('canvas'); c.width = c.height = size;
     const g = c.getContext('2d', { alpha: !opaque }), id = g.createImageData(size, size), N = 4;
     for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
@@ -172,6 +175,10 @@ await page.evaluate((STORE_R) => {
         const t = sample(s, q[0], q[1]); const f = q[3]; R += t[0] * (f ? f[0] : q[2]); G += t[1] * (f ? f[1] : q[2]); B += t[2] * (f ? f[2] : q[2]); A += t[3] * q[2];
       }
       const k = (y * size + x) * 4, m = N * N;
+      if (tone && A > 0) {
+        const q = [R / A, G / A, B / A], l = Math.max(1e-3, (0.3 * q[0] + 0.59 * q[1] + 0.11 * q[2])), w = tone[1] * Math.pow(l, tone[0] - 1), v = q.map(x => x * w), over = v.reduce((t, x) => t + Math.max(0, x - 1), 0) / 2;
+        [R, G, B] = v.map(x => Math.min(1, x + over) * A);
+      }
       if (opaque) { id.data[k] = R / m * 255; id.data[k + 1] = G / m * 255; id.data[k + 2] = B / m * 255; id.data[k + 3] = 255; }
       else if (A > 0) { id.data[k] = R / A * 255; id.data[k + 1] = G / A * 255; id.data[k + 2] = B / A * 255; const a = Math.round(A / m * 255); id.data[k + 3] = a >= 255 - A_STEP / 2 ? 255 : Math.round(a / A_STEP) * A_STEP; }
     }
@@ -191,7 +198,7 @@ await page.evaluate((STORE_R) => {
     if (name === 'disk') {
       const core = coreOf(s, o.c, o.coreLum, o.edge * 0.6), e = o.ring ? lineOf(s, o.c, o.ring, true, 3) : edgeOf(s, o.c, o.edge);
       ext = 1.02;
-      map = (u, v) => { let r = Math.hypot(u, v); if (r > 1) { u /= r; v /= r; r = 1; } const k = smooth(core.r / o.edge, 1, r); return [core.x + (e.x - core.x) * k + u * o.edge, core.y + (e.y - core.y) * k + v * o.edge, 1, o.lip && o.lip.map(l => 1 - l * smooth(0.7, 1, r))]; };
+      map = (u, v) => { let r = Math.hypot(u, v); if (r > 1) { u /= r; v /= r; r = 1; } const k = smooth(core.r / o.edge, 1, r); return [core.x + (e.x - core.x) * k + u * o.edge, core.y + (e.y - core.y) * k + v * o.edge, 1, o.lip && o.lip.map(l => 1 - l * smooth(o.lipFrom || 0.7, 1, r))]; };
       log = { core: [core.x, core.y, core.r].map(n1), coreInR: +(core.r / o.edge).toFixed(3), centre: [e.x, e.y, e.r0].map(n1) };
     } else if (name === 'heart') {
       const core = coreOf(s, o.c, o.coreLum, 120), px = core.r / o.core;
@@ -222,7 +229,7 @@ await page.evaluate((STORE_R) => {
       };
       log = { line: [f.x, f.y, f.r0].map(n1), ellipse: [f.c2, f.s2].map(n1), points: f.used + '/' + f.of };
     }
-    const { c, half, size } = paint(s, ext, map, o.flip, opaque);
+    const { c, half, size } = paint(s, ext, map, o.flip, opaque, o.tone);
     return { b64: await encode(c, o.q), size, half, log, png: c.toDataURL('image/png').split(',')[1] };
   };
 }, STORE_R);

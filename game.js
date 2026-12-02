@@ -8071,6 +8071,8 @@ function artSeed(x, y) { return ((x * 0.013 + y * 0.029) % (Math.PI * 2)); }
    own spin. Another color than the skin's own (a rival's) keeps the bitmap's lightness and takes the color, once, while the sprite is
    made: a frame only stamps. Looks only. */
 const HOLE_RASTER_OWN = { horizon: '#50F0FA', plasma: '#FF54AD', crystal: '#8ce8ff' };   // the color each look was painted in
+// Keeping the lightness turns a dark gold olive: a gold rival takes a warmer hue and a warm light on top, [color, light].
+const HOLE_RASTER_WARM = { '#efcb63': ['#FFAE24', 'rgba(255, 206, 110, 0.35)'] };
 const HOLE_RASTER = {
   looks: {},        // style -> { status: 'loading' | 'ready' | 'failed', img: { disk, heart, rim, crown } }
   started: false, scratch: null,
@@ -8120,7 +8122,9 @@ const HOLE_RASTER = {
     g.imageSmoothingQuality = 'high';
     g.drawImage(im, 0, 0, n, n);
     g.globalCompositeOperation = 'color';
-    g.fillStyle = col; g.fillRect(0, 0, n, n);
+    const warm = HOLE_RASTER_WARM[col.toLowerCase()];
+    g.fillStyle = warm ? warm[0] : col; g.fillRect(0, 0, n, n);
+    if (warm) { g.globalCompositeOperation = 'soft-light'; g.fillStyle = warm[1]; g.fillRect(0, 0, n, n); }
     g.globalCompositeOperation = 'destination-in';
     g.drawImage(im, 0, 0, n, n);
     for (let i = 0; i < twice; i++) c.drawImage(t, -half, -half, s, s);
