@@ -847,10 +847,10 @@ Zasada: na każdym ekranie jedna oczywista akcja, widoczna bez przewijania
   maszt, hak i czerwone światło w kodzie), szyldy w pięciu kolorach
   palety (LVL 3), tor kolejki na filarach, skład kolejki i szklane
   kładki między wieżami (LVL 4), drony (LVL 5); ruch, migotanie i
-  światełka zostają w kodzie. Kładki rysują się teraz naprawdę (do 3,
-  rozłożone wzdłuż panoramy; przechodzą przed budynkiem pośrodku), a
-  szyld pionowy pojawia się na co trzecim budynku od LVL 3 — oba
-  wcześniej nie wychodziły z warunku w kodzie; na bardzo niskiej
+  światełka zostają w kodzie. Kładki biegną za budynkami, w prześwitach
+  między wieżami (nigdy przed budynkiem ani szyldem); szyld ma co trzeci
+  budynek pionowy i co trzeci poziomy, zawsze na własnej ścianie i nie na
+  sąsiedzie (bez miejsca — bez szyldu); na bardzo niskiej
   panoramie (320×568) mieści się mniej elementów. Etapy, liczba budynków i wysokości bez
   zmian; bez bitmap (zanim się wczytają) rysuje się miasto Canvas. Po LVL 6 Centrum się nie
   zmienia; dalsze poziomy budują Drugi brzeg (CITY-2, `drawShoreScene()`:

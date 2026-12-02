@@ -29,7 +29,9 @@
 //         devices) and on a canvas far too short for it (40 / 24 / 12 css px): painted, no hang, no runtime error
 //  - CR-8 the crane over the Shore Tower (LVL 11 at 0 / 50 / 99%): a readable head, not a long thin mast, nothing over skyTop; the
 //         "NOWY BUDYNEK" tag (LVL 10-11) clear of the square and its fountain, the headline and the sector switch, inside the picture
-// Usage: node qa/cityraster1.mjs [--base=DIR] [--only=module,miasto,fallback,shore,frames,crane,reveal,cost]
+//  - CR-9 the signs (LVL 3+ / Drugi brzeg LVL 9+) each on its own building's wall and over no neighbour; the sky bridges (LVL 4-6)
+//         seen between towers, never in front of a building or over a sign; Drugi brzeg LVL 7 bright enough to read
+// Usage: node qa/cityraster1.mjs [--base=DIR] [--only=module,miasto,fallback,shore,frames,crane,signs,reveal,cost]
 import fs from 'node:fs';
 import path from 'node:path';
 import { serve, openGame, veteranSave, report, ROOT, isMain, frozenDateScript, QA_RANDOM } from './lib.mjs';
@@ -359,7 +361,9 @@ const CRANE_RUN = async (list) => {
   return out;
 };
 /** The crane's head at LVL 11: at least this share of the picture's width (LVL 8's is 9.1%, LVL 9's 6.3%), and the whole crane at
- *  most this many heads tall (LVL 8-9: 3 to 6). */
+ *  most this many heads tall -- a limit for the four frames measured here only (LVL 11 is 1.5-5.9 heads there; LVL 8-9 cranes are
+ *  3.4-11.5 at 390x844). Other frames differ with their shape: 768x1024, 1024x768 and 2560x1440 show 8.6-9.5 at LVL 11, still less
+ *  than their own LVL 8 crane (10-12), so compare with LVL 8 on the same frame before adding one. */
 const CRANE_HEAD_MIN = 0.08, CRANE_TALL_MAX = 8;
 
 async function craneChecks(url) {
@@ -376,6 +380,123 @@ async function craneChecks(url) {
     out.push(report(`CR-8 ${tag}: LVL 11 at 0 / 50 / 99%: the crane over the Shore Tower has a readable head (>= ${CRANE_HEAD_MIN * 100}% of the width), is at most ${CRANE_TALL_MAX} heads tall, nothing over skyTop`,
       L11.every(x => x.raster === true && x.headW >= CRANE_HEAD_MIN && x.tall <= CRANE_TALL_MAX && x.headTop >= x.skyTop - 0.01 && x.skyline >= x.skyTop - 0.01), JSON.stringify(L11.map(x => [x.c, n1(x.headW), n1(x.tall), n1(x.headTop), x.skyTop]))));
     out.push(report(`CR-8 ${tag}: no runtime errors`, g.errors.length === 0, g.errors.slice(0, 2).join(' | ')));
+    await g.browser.close();
+  }
+  return out;
+}
+
+/** GG-CITY-RASTER-02 round 4 (the owner's first look): where the signs, the sky bridges and the buildings really land, read from the
+ *  drawImage calls of a freshly composed frame -- the buildings' modules drawn on the scene-sized layer (their walls measured in the
+ *  bitmaps: the columns at least 80% solid), the sign sprites and the bridge strips. Boxes in css px. */
+const SIGN_RUN = async (list) => {
+  const { CITY_RASTER_META: M, CITY_RASTER_DATA: D } = await import('/city-raster.js');
+  const gm = window.game, cv = document.getElementById('hubCityCanvas'), proto = CanvasRenderingContext2D.prototype, real = proto.drawImage, out = [];
+  cancelAnimationFrame(gm.screenAnimRaf); gm.screenAnimRaf = -1;
+  const walls = {}, byUrl = {};
+  for (const id of Object.keys(D.mod)) {
+    const im = new Image(); im.src = D.mod[id].floor; await im.decode();
+    const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
+    const x = c.getContext('2d'); x.drawImage(im, 0, 0);
+    const d = x.getImageData(0, 0, c.width, c.height).data; let l = -1, r = -1;
+    for (let i = 0; i < c.width; i++) { let n = 0; for (let y = 0; y < c.height; y++) if (d[(y * c.width + i) * 4 + 3] >= 235) n++; if (n >= 0.8 * c.height) { if (l < 0) l = i; r = i; } }
+    walls[id] = [l / c.width, (r + 1) / c.width];
+    for (const p of ['roof', 'floor', 'base']) byUrl[D.mod[id][p]] = id;
+  }
+  const strips = new WeakSet(), near = (a, b, e) => Math.abs(a - b) < e;
+  let log = null, n = 0;
+  proto.drawImage = function (im, ...a) {
+    if (im.src === D.stage.bridge) strips.add(this.canvas);
+    if (log) {
+      const front = this.canvas !== cv && this.canvas.width === cv.width && this.canvas.height === cv.height, [x, y, w, h] = a.length === 8 ? a.slice(4) : a.length === 2 ? [...a, im.width, im.height] : a, k = this.canvas === cv ? 1 : cv.clientWidth / cv.width;
+      const box = { l: x * k, t: y * k, r: (x + (w || 0)) * k, b: (y + (h || 0)) * k, n: n++, over: this.canvas === cv };
+      if (front && im.src && byUrl[im.src]) log.seg.push({ ...box, id: byUrl[im.src] });
+      else if (this.canvas === cv && im.getContext && a.length === 4 && near(w / h, M.stage.signV.w / M.stage.signV.h, 0.04) && w >= 2 && im.width !== 64) log.v.push(box);
+      else if (this.canvas === cv && im.getContext && a.length === 4 && near(w / h, M.stage.signH.w / M.stage.signH.h, 0.25) && w >= 5) log.h.push(box);
+      else if ((front || this.canvas === cv) && strips.has(im)) log.bridge.push(box);
+    }
+    return real.call(this, im, ...a);
+  };
+  try {
+    for (const [L, c, sector] of list) {
+      gm.save.hub.coreLevel = L; gm.save.hub.coreCharge = c; gm.hubSector = sector; gm.updateCoinDisplays();
+      gm.hubCityShown = null; gm.hubCityLastT = 0; gm.hubCityReserveAt = 0; gm.hubCityReveal = null;
+      // (another size first: the still layers are composed again for the logged frame)
+      cv.style.paddingLeft = '1px'; gm.hubCityReserveAt = 0; gm.hubCityShown = null;
+      gm.save.hub.coreLevel = L === 1 ? 2 : 1; gm.renderHubCity(7.5);
+      cv.style.paddingLeft = ''; gm.save.hub.coreLevel = L; gm.hubCityShown = null; gm.hubCityReserveAt = 0; gm.renderHubCity(7.5);
+      gm.hubCityShown = null; log = { seg: [], v: [], h: [], bridge: [] }; n = 0;
+      gm.save.hub.coreLevel = L === 1 ? 2 : 1; gm.hubCityShown = null; const keep = log; log = null; gm.renderHubCity(7.5);
+      log = keep; gm.save.hub.coreLevel = L; gm.hubCityShown = null; gm.hubCityReserveAt = 0; gm.renderHubCity(7.5);
+      const f = log; log = null;
+      // the buildings: module draws sharing a column (one type, one x), bottom up
+      const map = new Map();
+      f.seg.forEach(s => { const key = s.id + '|' + s.l.toFixed(2) + '|' + s.r.toFixed(2); const b = map.get(key) || { id: s.id, l: s.l + walls[s.id][0] * (s.r - s.l), r: s.l + walls[s.id][1] * (s.r - s.l), t: 1e9, b: -1e9, n: s.n }; b.t = Math.min(b.t, s.t); b.b = Math.max(b.b, s.b); b.n = Math.max(b.n, s.n); map.set(key, b); });
+      const B = [...map.values()], cross = (a, b, e = 0.75) => Math.min(a.r, b.r) - Math.max(a.l, b.l) > e && Math.min(a.b, b.b) - Math.max(a.t, b.t) > e;
+      const bad = [], solid = [];
+      f.v.forEach(s => {
+        // (the sprite: brackets from 3/94 on, the pill up to 77/94 -- mirrored on a left wall)
+        const w = s.r - s.l, R = { l: s.l + w * 3 / 94, r: s.l + w * 77 / 94, t: s.t, b: s.b }, Lf = { l: s.l + w * 17 / 94, r: s.l + w * 91 / 94, t: s.t, b: s.b };
+        const own = B.map(b => (near(R.l, b.r, 2.2) && s.t >= b.t - 1 && s.b <= b.b ? [b, R] : near(Lf.r, b.l, 2.2) && s.t >= b.t - 1 && s.b <= b.b ? [b, Lf] : null)).filter(Boolean);
+        const ok = own.find(([b, r]) => !B.some(o => o !== b && cross(o, r)));
+        solid.push(ok ? ok[1] : R);
+        if (!own.length) bad.push('V not on a wall @' + s.l.toFixed(0)); else if (!ok) bad.push('V over a neighbour @' + s.l.toFixed(0));
+      });
+      f.h.forEach(s => {
+        const w = s.r - s.l, r = { l: s.l + w * 12 / 220, r: s.l + w * 206 / 220, t: s.t + (s.b - s.t) * 0.15, b: s.b - (s.b - s.t) * 0.15 };
+        const own = B.find(b => r.l >= b.l - 0.75 && r.r <= b.r + 0.75 && r.t >= b.t && r.b <= b.b && near((r.l + r.r) / 2, (b.l + b.r) / 2, 1.5) && !B.some(o => o !== b && o.n > b.n && cross(o, r)));
+        solid.push(r);
+        if (!own) bad.push('H not centred on its own visible wall @' + s.l.toFixed(0));
+      });
+      // the bridges: what of each is seen (not behind a building drawn later), and what it runs in front of
+      let seen = 0; const bridges = [];
+      f.bridge.forEach(s => {
+        B.forEach(b => { if ((s.over || s.n > b.n) && cross(b, s, 1)) bad.push('bridge in front of a building @' + s.l.toFixed(0)); });
+        const my = (s.t + s.b) / 2; let best = [0, 0], x0 = null;
+        for (let x = s.l; x <= s.r + 0.5; x += 0.5) { const hid = x > s.r || B.some(b => x > b.l && x < b.r && my > b.t && my < b.b); if (!hid) { if (x0 == null) x0 = x; } else if (x0 != null) { if (x - x0 > best[1] - best[0]) best = [x0, x]; x0 = null; } }
+        const vis = { l: best[0], r: best[1], t: s.t, b: s.b };
+        if (best[1] - best[0] >= 12) seen++;
+        bridges.push([Math.round(best[0]), Math.round(best[1]), Math.round(s.t), Math.round(s.b - s.t)]);
+        if (solid.some(q => cross(q, vis))) bad.push('bridge over a sign @' + s.l.toFixed(0));
+      });
+      out.push({ L, c, sector, raster: cv.__cityRaster, buildings: B.length, v: f.v.length, h: f.h.length, seen, bridges, bad });
+    }
+  } finally { proto.drawImage = real; }
+  return out;
+};
+/** Drugi brzeg at LVL 7: how bright the first three standing plots are -- the lit share (r + g + b > 300) and the mean of the box over
+ *  their walls (x 0.404 .. 0.561 of the width, 0.13 of the room over the quay). */
+const SHORE7_RUN = () => {
+  const gm = window.game, cv = document.getElementById('hubCityCanvas'); cancelAnimationFrame(gm.screenAnimRaf); gm.screenAnimRaf = -1;
+  gm.save.hub.coreLevel = 7; gm.save.hub.coreCharge = 0; gm.hubSector = 'shore'; gm.updateCoinDisplays();
+  gm.hubCityShown = null; gm.hubCityLastT = 0; gm.hubCityReserveAt = 0; gm.hubCityReveal = null; gm.renderHubCity(7.5); gm.hubCityLastT = 7.5; gm.renderHubCity(7.5);
+  const D = cv.width / cv.clientWidth, g = cv.__shoreArt.ground, room = Math.max(g - cv.__skyline.skyTop - 12, (g - cv.__skyline.skyTop) * 0.8);
+  const x = Math.round(0.404 * cv.width), w = Math.round(0.157 * cv.width), y = Math.round((g - 0.13 * room) * D), h = Math.max(1, Math.round((g - 1) * D) - y);
+  const d = cv.getContext('2d').getImageData(x, y, w, h).data; let lit = 0, sum = 0;
+  for (let i = 0; i < d.length; i += 4) { const v = d[i] + d[i + 1] + d[i + 2]; if (v > 300) lit++; sum += v / 3; }
+  return { lit: lit / (d.length / 4), mean: sum / (d.length / 4), raster: cv.__cityRaster };
+};
+/** The least LVL 7 may show in that box (measured: 6ee90df 3-5% lit, mean 56; round 4 29-33%, mean 89-91). */
+const SHORE7_LIT = 0.22, SHORE7_MEAN = 78;
+
+async function signChecks(url) {
+  const out = [];
+  for (const [w, h, dsf] of [[390, 844, 2], [375, 667, 2], [1280, 720, 1], [390, 844, 3]]) {
+    const g = await open(url, { w, h, dsf, hub: { coreLevel: 2, coreCharge: 0 } });
+    await g.page.waitForFunction(() => document.getElementById('hubCityCanvas').__cityRaster === true, null, { timeout: 8000 }).catch(() => {});
+    await wait(400);
+    const list = [];
+    for (const L of [3, 4, 5, 6]) for (const c of L === 6 ? [0] : [0, 50, 99]) list.push([L, c, 'center']);
+    const C = await g.page.evaluate(SIGN_RUN, list);
+    const S = await g.page.evaluate(SIGN_RUN, [[9, 0, 'shore'], [9, 60, 'shore'], [10, 0, 'shore'], [11, 0, 'shore'], [12, 0, 'shore']]);
+    const tag = `${w}x${h} DPR ${dsf}`, big = h >= 700, brief = (r) => JSON.stringify(r.map(x => [x.sector[0] + x.L + '/' + x.c, 'b' + x.buildings, 'v' + x.v, 'h' + x.h, 'br' + x.seen, ...new Set(x.bad)]));
+    const all = [...C, ...S], signBad = (x) => x.bad.filter(m => /^[VH] /.test(m)).length, brBad = (x) => x.bad.filter(m => /^bridge/.test(m)).length;
+    out.push(report(`CR-9 ${tag}: every sign belongs to one building (Centrum LVL 3-6, Drugi brzeg LVL 9-12): a vertical one's brackets touch its own wall and it lies on no neighbour, a horizontal one is centred on its own visible wall`,
+      all.every(x => x.raster === true && x.buildings >= 3 && !signBad(x)) && (!big || C.every(x => x.v + x.h >= 2)), brief(all)));
+    out.push(report(`CR-9 ${tag}: the sky bridges never run in front of a building or over a sign${big ? ', and at least one is clearly seen (>= 12 px) at LVL 4, 5 and 6' : ''}; none at LVL 3`,
+      C.every(x => !brBad(x) && (x.L >= 4 || !x.bridges.length) && (!big || x.L < 4 || x.seen >= 1)), JSON.stringify(C.map(x => [x.L + '/' + x.c, x.seen, x.bridges, ...new Set(x.bad.filter(m => /^bridge/.test(m)))]))));
+    const b7 = await g.page.evaluate(SHORE7_RUN);
+    if (h >= 700) out.push(report(`CR-9 ${tag}: Drugi brzeg LVL 7 is bright enough to read: the standing buildings' box is at least ${SHORE7_LIT * 100}% lit, mean >= ${SHORE7_MEAN}`, b7.raster === true && b7.lit >= SHORE7_LIT && b7.mean >= SHORE7_MEAN, JSON.stringify({ lit: +b7.lit.toFixed(4), mean: +b7.mean.toFixed(1) })));
+    out.push(report(`CR-9 ${tag}: no runtime errors`, g.errors.length === 0, g.errors.slice(0, 2).join(' | ')));
     await g.browser.close();
   }
   return out;
@@ -438,7 +559,7 @@ async function costChecks(url) {
 }
 
 export async function runCityRaster1Checks(url, { baseDir = null, only = null } = {}) {
-  const parts = { module: () => moduleChecks(), miasto: () => miastoChecks(url), fallback: () => fallbackChecks(url), shore: () => shoreChecks(url, baseDir), frames: () => shoreFrameChecks(url), crane: () => craneChecks(url), reveal: () => revealChecks(url), cost: () => costChecks(url) };
+  const parts = { module: () => moduleChecks(), miasto: () => miastoChecks(url), fallback: () => fallbackChecks(url), shore: () => shoreChecks(url, baseDir), frames: () => shoreFrameChecks(url), crane: () => craneChecks(url), signs: () => signChecks(url), reveal: () => revealChecks(url), cost: () => costChecks(url) };
   const out = [];
   for (const [k, fn] of Object.entries(parts)) if (!only || only.includes(k)) out.push(...await fn());
   return out;
