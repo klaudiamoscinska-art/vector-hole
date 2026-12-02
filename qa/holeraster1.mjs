@@ -1,6 +1,6 @@
 // GG-HOLE-RASTER-01: the vortices painted from the WebP bitmaps of hole-raster.js (tools/build-hole-raster.mjs): Horyzont (horizon),
 // Gorący Róż (plasma), Kryształ (crystal). Compares THIS checkout with a base checkout (--base=DIR, a git worktree of origin/main).
-//  - HR-1 the module: imported statically ('./hole-raster.js'), <= 600 KB, 11 bitmaps, every one a WebP that decodes at its meta size;
+//  - HR-1 the module: imported statically ('./hole-raster.js'), <= 255 KB (26 releases have to fit in 400 MB: qa/release.mjs L1), 11 bitmaps, every one a WebP that decodes at its meta size;
 //         the header says where they come from and points at no local path
 //  - HR-2 geometry, measured on the decoded bitmaps: every part's centre (black core, ring line, crown) within 1% R of the middle, the
 //         ring line a circle at 1 R, nothing at the picture's border; the cached `under` sprite is opaque up to R
@@ -63,7 +63,7 @@ async function open(dir, opts = {}) {
 async function moduleChecks(dir) {
   const out = [], file = path.join(ROOT, 'hole-raster.js'), src = fs.readFileSync(file, 'utf8'), game = fs.readFileSync(path.join(ROOT, 'game.js'), 'utf8');
   const kb = fs.statSync(file).size / 1024;
-  out.push(report('HR-1 game.js imports the vortex bitmaps statically from ./hole-raster.js; the module is <= 600 KB', /^import \{ HOLE_RASTER_META, HOLE_RASTER_DATA \} from '\.\/hole-raster\.js';\r?$/m.test(game) && kb <= 600, kb.toFixed(0) + ' KB'));
+  out.push(report('HR-1 game.js imports the vortex bitmaps statically from ./hole-raster.js; the module is <= 255 KB', /^import \{ HOLE_RASTER_META, HOLE_RASTER_DATA \} from '\.\/hole-raster\.js';\r?$/m.test(game) && kb <= 255, kb.toFixed(0) + ' KB'));
   const g = await open(dir);
   const r = await g.page.evaluate(async () => {
     const res = {};

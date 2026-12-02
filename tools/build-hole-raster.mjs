@@ -8,6 +8,8 @@
 //   node tools/build-hole-raster.mjs --sheets=<dir with the three PNGs> [--out=<dir for the work files>] [--check]
 // What it does (nothing is repainted: every step is a measure, a resample, an alpha clean-up or a crop):
 //  - alpha: the sheets' alpha 1-15 noise goes (A_OFF), alpha 16-63 is ramped back in so the glows keep a soft end, 253 becomes 255;
+//    the stored alpha has steps of A_STEP (WebP keeps alpha lossless: this halves the glows' weight). The module has to stay small:
+//    the release check keeps 26 releases in 400 MB (qa/release.mjs L1), which leaves about 260 KB for it;
 //  - disk: its own centre and the centre of its black core are measured; the picture is resampled so that BOTH sit on the middle
 //    (the centre is the core's inside it and slides to the disk's outside it), cut inside the painted ring (Horyzont) / inside the ragged
 //    edge (Roz) and stretched to R + a margin: an opaque square without alpha -- the game clips it to the circle R; `lip`: the shadow the ring casts into
@@ -47,19 +49,19 @@ const SHA = {
 //  crown at: the line's radius (R); shards + scale + win: Krysztal's shards
 const LOOKS = {
   horizon: { sheet: 'arkusz-3.png', parts: {
-    disk: { c: [325, 320], edge: 203, ring: [200, 226], coreLum: 24, flip: true, q: 0.92 },
-    heart: { c: [934, 316], core: 0.36, coreLum: 30, flip: true, q: 0.92 },
-    rim: { c: [320, 940], band: [196, 236], light: true, thick: 1.5, ext: 1.24, flip: false, q: 0.9 } } },
+    disk: { c: [325, 320], edge: 203, ring: [200, 226], coreLum: 24, flip: true, q: 0.86 },
+    heart: { c: [934, 316], core: 0.36, coreLum: 30, flip: true, q: 0.82 },
+    rim: { c: [320, 940], band: [196, 236], light: true, thick: 1.5, ext: 1.24, flip: false, q: 0.8 } } },
   plasma: { sheet: 'arkusz-roz.png', parts: {
-    disk: { c: [383, 383], edge: 291, coreLum: 24, lip: [0.36, 0.5, 0.3], flip: true, q: 0.92 },
-    heart: { c: [1154, 383], core: 0.24, coreLum: 30, flip: true, q: 0.92 },
-    rim: { c: [386, 1154], band: [205, 320], thick: 0.62, ext: 1.24, flip: false, q: 0.9 },
-    crown: { c: [1153, 1151], band: [225, 310], at: 1.22, thick: 0.72, ext: 1.38, flip: false, q: 0.9 } } },
+    disk: { c: [383, 383], edge: 291, coreLum: 24, lip: [0.36, 0.5, 0.3], flip: true, q: 0.86 },
+    heart: { c: [1154, 383], core: 0.24, coreLum: 30, flip: true, q: 0.82 },
+    rim: { c: [386, 1154], band: [205, 320], thick: 0.62, ext: 1.24, flip: false, q: 0.8 },
+    crown: { c: [1153, 1151], band: [225, 310], at: 1.22, thick: 0.72, ext: 1.38, flip: false, q: 0.8 } } },
   crystal: { sheet: 'arkusz-4.png', parts: {
-    disk: { c: [340, 301], edge: 211, coreLum: 40, lip: [0.5, 0.3, 0.18], flip: true, q: 0.92 },
-    heart: { c: [910, 299], core: 0.32, coreLum: 60, flip: false, q: 0.92 },
-    rim: { c: [338, 894], band: [140, 212], thick: 0.62, ext: 1.2, flip: false, q: 0.9 },
-    crown: { c: [915, 895], shards: 8, at: 1.255, scale: 0.62, win: 72, ext: 1.48, flip: false, q: 0.9 } } }
+    disk: { c: [340, 301], edge: 211, coreLum: 40, lip: [0.5, 0.3, 0.18], flip: true, q: 0.86 },
+    heart: { c: [910, 299], core: 0.32, coreLum: 60, flip: false, q: 0.82 },
+    rim: { c: [338, 894], band: [140, 212], thick: 0.62, ext: 1.2, flip: false, q: 0.8 },
+    crown: { c: [915, 895], shards: 8, at: 1.255, scale: 0.62, win: 72, ext: 1.48, flip: false, q: 0.8 } } }
 };
 
 const sheets = {};
@@ -73,7 +75,7 @@ const browser = await chromium.launch();
 const page = await browser.newPage();
 await page.setContent('<canvas id="c"></canvas>');
 await page.evaluate((STORE_R) => {
-  const A_OFF = 15, A_FULL = 64, TAU = Math.PI * 2;
+  const A_OFF = 15, A_FULL = 64, A_STEP = 8, TAU = Math.PI * 2;
   window.S = {};
   window.loadSheet = async (name, b64) => {
     const im = new Image(); im.src = 'data:image/png;base64,' + b64; await im.decode();
@@ -171,7 +173,7 @@ await page.evaluate((STORE_R) => {
       }
       const k = (y * size + x) * 4, m = N * N;
       if (opaque) { id.data[k] = R / m * 255; id.data[k + 1] = G / m * 255; id.data[k + 2] = B / m * 255; id.data[k + 3] = 255; }
-      else if (A > 0) { id.data[k] = R / A * 255; id.data[k + 1] = G / A * 255; id.data[k + 2] = B / A * 255; id.data[k + 3] = Math.round(A / m * 255); }
+      else if (A > 0) { id.data[k] = R / A * 255; id.data[k + 1] = G / A * 255; id.data[k + 2] = B / A * 255; const a = Math.round(A / m * 255); id.data[k + 3] = a >= 255 - A_STEP / 2 ? 255 : Math.round(a / A_STEP) * A_STEP; }
     }
     g.putImageData(id, 0, 0);
     return { c, half, size };
