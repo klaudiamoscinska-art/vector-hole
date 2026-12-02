@@ -9916,6 +9916,9 @@ function shoreRasterLights(ctx, geo, t, lit, nearLit, plazaLit) {
   ctx.restore();
 }
 
+/** How high the square with its fountain reaches (the jet's tip, the lamps). */
+const shoreRasterFountainTop = (geo) => Math.min(geo.plaza.y, geo.plaza.bowl.y - geo.plaza.w * 0.42);
+
 /** LVL 10: the fountain's three jets (one up, two arcs back into the basin), from the painted basin's water. */
 function shoreRasterFountain(ctx, geo, t, on) {
   if (!(on > 0)) return;
@@ -9963,6 +9966,47 @@ function shoreRasterTowerLive(ctx, geo, t, lit) {
   geo.art.lantern = 1;
 }
 
+/** LVL 11 -> 12: the crane on the rising Shore Tower climbs with it -- as big as the LVL 8 crane (a plot 1.15 units wide), a short
+ *  mast (at most 0.3 of the tower) over what stands, never over skyTop (near the top its head overlaps the tower's tip instead of
+ *  shrinking). The square stands in front of its foot. Returns the crane's anchor, as cityRasterCrane(), and its head's box. */
+function shoreRasterTowerCrane(ctx, geo, t) {
+  const S = CITY_RASTER_META.stage.crane, T = geo.tower, P = geo.plaza, builtTop = geo.ground - T.h * T.q;
+  let hw = geo.unit * 1.15 * 1.25 * 1.5, hh = hw * S.h / S.w;
+  if (hh > geo.skyH * 0.4) { hh = geo.skyH * 0.4; hw = hh * S.w / S.h; }
+  const foot = Math.max(builtTop - T.h * 0.3, geo.skyTop + 1 + hh); // (the head's foot)
+  const site = cityRasterCrane(ctx, geo, { cx: T.cx, artL: T.cx - hw / 3, artR: T.cx + hw / 3, top: foot + 4 }, t, Math.max(builtTop, foot + 1));
+  if (builtTop > P.y) {
+    // (only the mast's column is painted again: the square's soft edges are not laid twice)
+    ctx.save();
+    ctx.beginPath(); ctx.rect(T.cx - hw * 0.05, P.y, hw * 0.1, P.h); ctx.clip();
+    cityRasterBlit(ctx, geo.D, 'shorePlaza', CITY_RASTER.img.far.plaza, P.x, P.y, P.w, P.h);
+    ctx.restore();
+  }
+  site.head = { x: T.cx - S.stubX * hw, y: site.top, w: hw, h: hh };
+  return site;
+}
+
+/** The "NOWY BUDYNEK" tag beside the crane's head, pointing at it -- where there is no sky over the crane and the quay's place
+ *  (drawCitySiteTag()) is the square's: left of the head, or right where the left has no room; between the headline and the
+ *  fountain. Same look and words as drawCitySiteTag(). */
+function shoreRasterSideTag(canvas, ctx, geo, site, t, opts) {
+  ctx.save();
+  ctx.font = `700 10px ${FONT_UI}`;
+  const label = opts.siteLabel, pw = ctx.measureText(label).width + 16, ph = 18, gap = 9, hd = site.head, lim = geo.w - 6;
+  const left = hd.x - gap - pw >= 6 || hd.x + hd.w + gap + pw > lim;
+  const px = clamp(left ? hd.x - gap - pw : hd.x + hd.w + gap, 6, lim - pw);
+  const bottom = Math.max(geo.skyTop + 4, shoreRasterFountainTop(geo) - ph - 4);
+  const py = clamp(hd.y + hd.h * 0.5 - ph / 2 + Math.sin(t * 2.4) * 1.5, geo.skyTop + 3.5, bottom), my = py + ph / 2;
+  roundRectPath(ctx, px, py, pw, ph, 9);
+  ctx.fillStyle = 'rgba(239, 203, 99, 0.95)'; ctx.fill();
+  const bx = left ? px + pw - 2.5 : px + 2.5, tip = left ? px + pw + 6 : px - 6; // (the beak's foot under the rounded end: no seam)
+  ctx.beginPath(); ctx.moveTo(bx, my - 5); ctx.lineTo(bx, my + 5); ctx.lineTo(tip, my); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#04101D'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(label, px + pw / 2, py + ph / 2 + 0.5);
+  ctx.restore();
+  canvas.__siteLabel = { x: Math.min(px, tip), y: py - 3, w: pw + 6, h: ph + 6, above: false, side: left ? 'left' : 'right' }; // (QA, as drawCitySiteTag())
+}
+
 /** One frame of the painted Drugi brzeg (same opts and QA marks as the Canvas sector: canvas.__skyline (sector 'shore') /
  *  __siteLabel / __reveal, plus canvas.__shoreArt: what this frame drew from the bitmaps). */
 function drawShoreRasterScene(canvas, c, progress, t, opts, fade = 1) {
@@ -9985,6 +10029,8 @@ function drawShoreRasterScene(canvas, c, progress, t, opts, fade = 1) {
   drawCityBeams(ctx, w, ground, skyH, t, layer(12), mini, [[0.52, 0.7], [0.97, 2.6], [SHORE_GEO.tower, 4.9]]);
   ctx.restore();
   blit(L.front);
+  // (the Shore Tower's crane stands behind the square: before the square's lights and the fountain's jets)
+  let site = geo.tower.state === 'rising' ? shoreRasterTowerCrane(ctx, geo, t) : null;
   shoreRasterWater(ctx, geo, t, l.bridge, stage >= 12 ? layer(12) : 0);
   shoreRasterLights(ctx, geo, t, l.bridge, l.core, l.plaza);
   shoreRasterFountain(ctx, geo, t, layer(10));
@@ -9995,7 +10041,7 @@ function drawShoreRasterScene(canvas, c, progress, t, opts, fade = 1) {
   if (l.plaza > 0) skyline = Math.min(skyline, geo.plaza.y);
   if (geo.tower.state === 'solid') skyline = Math.min(skyline, geo.tower.y);
   geo.edgeList.forEach(b => { skyline = Math.min(skyline, b.top); });
-  let site = null;
+  if (site) skyline = Math.min(skyline, site.top);
   geo.list.forEach(b => {
     if (b.state === 'built') skyline = Math.min(skyline, b.top);
     if (b.state === 'building') {
@@ -10003,17 +10049,20 @@ function drawShoreRasterScene(canvas, c, progress, t, opts, fade = 1) {
       const e = cityRasterEdges(b, D, ground).e;
       site = cityRasterCrane(ctx, geo, b, t, e[Math.min(b.segs, e.length - 1)] / D);
       skyline = Math.min(skyline, site.top);
+      // (its head's box, for a tag beside it: from the anchor, 0.38 of the head under its top)
+      const C = CITY_RASTER_META.stage.crane, hh = (site.y - site.top) / 0.38, hw = hh * C.w / C.h;
+      site.head = { x: b.cx - C.stubX * hw, y: site.top, w: hw, h: hh };
     }
   });
-  if (geo.tower.state === 'rising') {
-    // the Shore Tower going up under its crane, from what stands of it
-    const T = geo.tower;
-    site = cityRasterCrane(ctx, geo, { cx: T.cx, artL: T.cx - T.w * 0.22, artR: T.cx + T.w * 0.22, top: T.y }, t, ground - T.h * T.q);
-    skyline = Math.min(skyline, site.top);
-  }
   canvas.__siteLabel = null;
-  // (a tag that has no sky over the crane sits on the quay, as on the Canvas sector -- over the water, clear of the switch)
-  if (site && opts.siteLabel && !opts.noSiteTag && !reveal) drawCitySiteTag(canvas, ctx, w, ground, site, t, opts);
+  if (site && opts.siteLabel && !opts.noSiteTag && !reveal) {
+    // (a tag that has no sky over the crane sits on the quay, as on the Canvas sector -- unless the square is there: then beside the crane)
+    const above = !opts.skyTop || site.y - 32 >= opts.skyTop;
+    ctx.font = `700 10px ${FONT_UI}`;
+    const tw = ctx.measureText(opts.siteLabel).width + 16, tx = clamp(site.x - tw / 2, 6, w - tw - 6);
+    if (!above && l.plaza > 0 && tx < geo.plaza.x + geo.plaza.w + 2 && tx + tw > geo.plaza.x - 2) shoreRasterSideTag(canvas, ctx, geo, site, t, opts);
+    else drawCitySiteTag(canvas, ctx, w, ground, site, t, opts);
+  }
   canvas.__skyline = { top: skyline, skyTop, stage, sector: 'shore' }; // (QA)
   const A = Object.assign({}, L.art, geo.art);
   // (QA: what this frame drew from the bitmaps, and where the water starts against the sector switch's floor)

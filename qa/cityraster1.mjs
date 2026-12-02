@@ -27,7 +27,9 @@
 //         machine: qa/visual1.mjs V1-8)
 //  - CR-7 the painted Drugi brzeg on every frame of qa/responsive.mjs's MATRIX (portals, landscape phones, tablets, the owner's
 //         devices) and on a canvas far too short for it (40 / 24 / 12 css px): painted, no hang, no runtime error
-// Usage: node qa/cityraster1.mjs [--base=DIR] [--only=module,miasto,fallback,shore,frames,reveal,cost]
+//  - CR-8 the crane over the Shore Tower (LVL 11 at 0 / 50 / 99%): a readable head, not a long thin mast, nothing over skyTop; the
+//         "NOWY BUDYNEK" tag (LVL 10-11) clear of the square and its fountain, the headline and the sector switch, inside the picture
+// Usage: node qa/cityraster1.mjs [--base=DIR] [--only=module,miasto,fallback,shore,frames,crane,reveal,cost]
 import fs from 'node:fs';
 import path from 'node:path';
 import { serve, openGame, veteranSave, report, ROOT, isMain, frozenDateScript, QA_RANDOM } from './lib.mjs';
@@ -192,7 +194,7 @@ const SHORE_RUN = (list) => {
     if (c === 0) prev = d;
     const sw = document.getElementById('hubSectorSwitch').getBoundingClientRect(), cr = cv.getBoundingClientRect();
     out.push({ L, c, raster: cv.__cityRaster, stage: cv.__skyline.stage, sector: cv.__skyline.sector, skyline: cv.__skyline.top, skyTop: cv.__skyline.skyTop,
-      text: pitch.offsetTop + pitch.offsetHeight - cv.offsetTop, art: cv.__shoreArt || null, swTop: sw.top - cr.top, changed: changed / (d.length / 4) });
+      text: pitch.offsetTop + pitch.offsetHeight - cv.offsetTop, art: cv.__shoreArt || null, swTop: (sw.top - cr.top) * cv.clientWidth / cr.width, changed: changed / (d.length / 4) });
   }
   return out;
 };
@@ -324,6 +326,61 @@ async function shoreFrameChecks(url) {
   return out;
 }
 
+/** GG-CITY-RASTER-02 round 3 (the owner's LVL 11 notes): the crane over the Shore Tower and its "NOWY BUDYNEK" tag, measured from
+ *  what reaches the hub canvas (drawImage calls: the crane's head = the 380:134 sprite, its mast = the narrow strip at the head's
+ *  scale) and canvas.__siteLabel. The square's and the fountain's place is worked out here from the layout's shares. */
+const CRANE_RUN = async (list) => {
+  const { CITY_RASTER_META: M } = await import('/city-raster.js');
+  const gm = window.game, cv = document.getElementById('hubCityCanvas'), pitch = document.querySelector('#hubHeroStage .hub-city-pitch');
+  cancelAnimationFrame(gm.screenAnimRaf); gm.screenAnimRaf = -1;
+  const proto = CanvasRenderingContext2D.prototype, real = proto.drawImage, C = M.stage.crane, MS = M.stage.mast, P = M.far.plaza, out = [];
+  let calls = null;
+  proto.drawImage = function (im, ...a) { if (calls && this.canvas === cv && a.length === 4 && im.width < cv.width) calls.push(a); return real.call(this, im, ...a); };
+  try {
+    for (const [L, c, t] of list) {
+      gm.save.hub.coreLevel = L; gm.save.hub.coreCharge = c; gm.hubSector = 'shore'; gm.updateCoinDisplays();
+      gm.hubCityShown = null; gm.hubCityLastT = 0; gm.hubCityReserveAt = 0; gm.hubCityReveal = null;
+      gm.renderHubCity(t); gm.hubCityLastT = t; calls = []; gm.renderHubCity(t);
+      const k = cv.clientWidth / cv.getBoundingClientRect().width, cr = cv.getBoundingClientRect(), sw = document.getElementById('hubSectorSwitch').getBoundingClientRect();
+      const w = cv.clientWidth, ground = cv.__shoreArt.ground, heads = calls.filter(([, , dw, dh]) => dw >= 8 && Math.abs(dw / dh - C.w / C.h) < 0.25);
+      const head = heads.length ? heads.sort((a, b) => b[2] - a[2])[0] : null;
+      const mast = head && calls.find(([x, y, dw, dh]) => Math.abs(dw - head[2] * MS.w / C.w) < 1 && dh > 0 && Math.abs(x + dw / 2 - (head[0] + C.stubX * head[2])) < 1.5 && y > head[1] - 1);
+      // the square (shares of the width: SHORE_GEO.plazaL / plazaR and the 0.4% on each side) up to the tip of the fountain's jet
+      const pw = 0.083 * w, ph = pw * P.h / P.w, pTop = ground + 2 - ph;
+      const fountain = { x: 0.696 * w, y: Math.min(pTop, pTop + ph * P.bowl[1] / P.h - pw * 0.42), r: 0.779 * w, b: ground + 2 };
+      const lab = cv.__siteLabel, tag = lab && { x: lab.x, y: lab.y, r: lab.x + lab.w, b: lab.y + lab.h };
+      const hit = (a, b) => !!a && Math.min(a.r, b.r) - Math.max(a.x, b.x) > 0.5 && Math.min(a.b, b.b) - Math.max(a.y, b.y) > 0.5;
+      out.push({ L, c, raster: cv.__cityRaster, skyTop: cv.__skyline.skyTop, skyline: cv.__skyline.top, text: pitch.offsetTop + pitch.offsetHeight - cv.offsetTop,
+        tag: !!tag, onFountain: hit(tag, fountain), onSwitch: hit(tag, { x: (sw.left - cr.left) * k, y: (sw.top - cr.top) * k, r: (sw.right - cr.left) * k, b: (sw.bottom - cr.top) * k }),
+        inside: !!tag && tag.x >= 0 && tag.r <= w && tag.y >= 0 && tag.b <= cv.clientHeight, tagTop: tag && tag.y,
+        headW: head ? head[2] / w : 0, headTop: head ? head[1] : null, tall: head ? (Math.max(head[1] + head[3], mast ? mast[1] + mast[3] : 0) - head[1]) / head[3] : null });
+    }
+  } finally { proto.drawImage = real; }
+  return out;
+};
+/** The crane's head at LVL 11: at least this share of the picture's width (LVL 8's is 9.1%, LVL 9's 6.3%), and the whole crane at
+ *  most this many heads tall (LVL 8-9: 3 to 6). */
+const CRANE_HEAD_MIN = 0.08, CRANE_TALL_MAX = 8;
+
+async function craneChecks(url) {
+  const out = [];
+  for (const [w, h, dsf] of [[390, 844, 2], [375, 667, 2], [1280, 720, 1], [390, 844, 3]]) {
+    const g = await open(url, { w, h, dsf, hub: { coreLevel: 11, coreCharge: 0 } });
+    await g.page.waitForFunction(() => document.getElementById('hubCityCanvas').__cityRaster === true, null, { timeout: 8000 }).catch(() => {});
+    await wait(400);
+    // (two times: the tag bobs up and down)
+    const run = await g.page.evaluate(CRANE_RUN, [[11, 0, 7.5], [11, 0, 8.6], [11, 50, 7.5], [11, 50, 8.6], [11, 99, 7.5], [11, 99, 8.6], [10, 50, 7.5], [10, 85, 7.5], [10, 99, 7.5]]);
+    const L11 = run.filter(x => x.L === 11), tag = `${w}x${h} DPR ${dsf}`, n1 = (v) => v == null ? v : +v.toFixed(3);
+    out.push(report(`CR-8 ${tag}: LVL 11 at 0 / 50 / 99% (and LVL 10 at 50 / 85 / 99%): the "NOWY BUDYNEK" tag is clear of the square and its fountain, the headline and the sector switch, whole inside the picture`,
+      run.every(x => x.raster === true && x.tag && !x.onFountain && !x.onSwitch && x.inside && x.tagTop >= x.text - 1), JSON.stringify(run.map(x => [x.L, x.c, x.onFountain ? 'FOUNTAIN' : '', x.onSwitch ? 'SWITCH' : '', x.inside ? '' : 'OUT', Math.round(x.tagTop), x.text]))));
+    out.push(report(`CR-8 ${tag}: LVL 11 at 0 / 50 / 99%: the crane over the Shore Tower has a readable head (>= ${CRANE_HEAD_MIN * 100}% of the width), is at most ${CRANE_TALL_MAX} heads tall, nothing over skyTop`,
+      L11.every(x => x.raster === true && x.headW >= CRANE_HEAD_MIN && x.tall <= CRANE_TALL_MAX && x.headTop >= x.skyTop - 0.01 && x.skyline >= x.skyTop - 0.01), JSON.stringify(L11.map(x => [x.c, n1(x.headW), n1(x.tall), n1(x.headTop), x.skyTop]))));
+    out.push(report(`CR-8 ${tag}: no runtime errors`, g.errors.length === 0, g.errors.slice(0, 2).join(' | ')));
+    await g.browser.close();
+  }
+  return out;
+}
+
 async function revealChecks(url) {
   const out = [];
   for (const reduced of [false, true]) {
@@ -381,7 +438,7 @@ async function costChecks(url) {
 }
 
 export async function runCityRaster1Checks(url, { baseDir = null, only = null } = {}) {
-  const parts = { module: () => moduleChecks(), miasto: () => miastoChecks(url), fallback: () => fallbackChecks(url), shore: () => shoreChecks(url, baseDir), frames: () => shoreFrameChecks(url), reveal: () => revealChecks(url), cost: () => costChecks(url) };
+  const parts = { module: () => moduleChecks(), miasto: () => miastoChecks(url), fallback: () => fallbackChecks(url), shore: () => shoreChecks(url, baseDir), frames: () => shoreFrameChecks(url), crane: () => craneChecks(url), reveal: () => revealChecks(url), cost: () => costChecks(url) };
   const out = [];
   for (const [k, fn] of Object.entries(parts)) if (!only || only.includes(k)) out.push(...await fn());
   return out;
