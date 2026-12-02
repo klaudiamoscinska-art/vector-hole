@@ -267,6 +267,7 @@ const versioned = (name) => ({ era: 'versioned', anchorId: idOf(name), anchorFil
 const CLASSIC_LIVE = { era: 'classic', anchorId: null, anchorFiles: null };
 const reasonsOf = (m, name) => { const r = m && m.releases.find(x => x.id === idOf(name)); return r ? r.reasons.join(' / ') : null; };
 const vDirs = (out) => fs.existsSync(path.join(out, 'v')) ? fs.readdirSync(path.join(out, 'v')).sort() : [];
+const treeBytes = (out) => fs.readdirSync(out, { recursive: true, withFileTypes: true }).reduce((s, e) => s + (e.isFile() ? fs.statSync(path.join(e.parentPath || e.path, e.name)).size : 0), 0);
 
 /** Opens a page without assuming the game starts (negative checks). */
 async function rawPage(url, { context = null, html = null, wait = true } = {}) {
@@ -666,6 +667,8 @@ export async function runReleaseChecks() {
       const o = Array.from({ length: 65 }, (_, i) => 'o' + i);
       const h3 = L('toomany', chainOf([...o, 'n'], [...o.map((_, i) => (66 - i) * 0.4), 0]));
       const r3 = await run1(h3, 'x', o.map((n, i) => dep(n, (65 - i) * 0.4, 'success', i < 64 ? { inactive: (64 - i) * 0.4 } : {})), { live: versioned('o64'), perPage: 20 });
+      const lim = Number((/RETENTION = \{ days: 30, min: 5, max: 60, maxBytes: (\d+) \* 1024 \* 1024 \}/.exec(fs.readFileSync(SCRIPT, 'utf8')) || [])[1]);
+      push('L1 the size limit is 600 MiB (owner\'s decision 2026-12-02) and 26 releases of today\'s runtime fit in it', lim === 600 && ok(r2) && r2.as.manifest && treeBytes(r2.as.out) < lim * 1024 * 1024, `limit ${lim} MiB, 26 releases ${(treeBytes(r2.as.out) / 1048576).toFixed(1)} MiB`);
       push('L1 25 publications in 30 days are all kept (read over 3 pages); 65 within 30 days -> STOP "refusing to drop" (the 60 limit is never a silent cut)', ok(r2) && kept(r2.as.manifest).length === 26 && r2.lg.ledger.listing.pages === 3 && r3.code === 1 && /refusing to drop/.test(r3.err) && r3.lg.ledger.listing.pages === 4, JSON.stringify({ kept: r2.as && kept(r2.as.manifest).length, pages: r2.lg.ledger && r2.lg.ledger.listing.pages, over: firstLine(r3.err) }));
     }
     // 15. never published + broken -> may be left out; 16. published + broken -> STOP (the gap GPT found); 17. live + broken -> STOP; 30. never "excluded"

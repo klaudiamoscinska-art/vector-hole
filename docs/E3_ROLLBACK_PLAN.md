@@ -58,7 +58,7 @@ F2 **nie** wyłącza E3. Root zostaje zamrożony, a klasyczny `game.js` trafia d
 5. CSS: bez `@import`, `url()` tylko `data:`.
 6. Żadnego mechanizmu QA (`__qa…`, `installQaBridge`, `qaBridgeInit`, `waitForQaBridge`, `addInitScript`) w grafie ani w `index.html`.
 7. `FROZEN` (rev i piny) bez zmian. Root w artefakcie pochodzi z `63b50d0`, nie z drzewa C.
-8. Retencja ≤ 60 wydań i ≤ 400 MB; id (12 hex) nie koliduje z innym commitem.
+8. Retencja ≤ 60 wydań i ≤ 600 MB; id (12 hex) nie koliduje z innym commitem.
 9. Precheck żywej strony przechodzi; ledger jest czytelny i zgodny z żywą stroną; każde wydanie wymagane przez ledger leży na łańcuchu i daje się odbudować.
 10. Commit **zmienia plik ze ścieżek `on.push.paths`** (F1/F2 zmieniają `game.js`/`index.html`, więc tak). Commit tylko w `docs/`, `qa/` albo `CLAUDE.md` nic nie publikuje. Ponowne opublikowanie bez zmian treści wymaga `workflow_dispatch` na `main` (osobna zgoda).
 
@@ -286,7 +286,7 @@ Właścicielka: decyzja i uruchomienie (tylko ona przejdzie autoryzację). Nieza
 | żywe live ≠ `expected_live`; `main` ≠ `expected_main_sha` | `authorized for …` / `main has moved on` | stan zmienił się od decyzji | nowa decyzja (§4.5 od pkt 1) |
 | ledger nie zachowuje żywego wydania (np. jedyny rekord `failure` po faktycznej publikacji, R9; brak udanej publikacji wersjonowanej) | `the ledger does not keep the live release …` | kolejne runy standardowe mogłyby usunąć `v/<live>/`, a strony w cache wciąż go ładują | eskalacja; rozwiązanie wymaga osobnej, przeglądniętej zmiany (np. jawnej listy wydań do zachowania) — **nie istnieje** |
 | wymagane wydanie poza łańcuchem `main` / nie do odbudowania | `off main's first-parent chain` / `cannot be rebuilt` | jego `v/<id>/` zniknęłoby | eskalacja (N1, N4) |
-| ponad 60 wydań / 400 MB | `over the limit of 60` | nic nie znika po cichu | decyzja właścicielki |
+| ponad 60 wydań / 600 MB | `over the limit of 60` | nic nie znika po cichu | decyzja właścicielki |
 | rekord w toku < 6 h; inna aplikacja niż `github-actions` (H1) | `still in_progress` / `not github-actions` | publikacja w toku / zmienione źródło Pages | czekać / Settings → Pages (N6) |
 | `SAVE_SCHEMA_VERSION` < 13 albo nieczytelny | `SAVE_SCHEMA_VERSION 12` / `0 times` | zapisy graczy wyglądałyby na „z przyszłości” | poprawić commit naprzód (N9) |
 | autoryzacja: nie właścicielka, re-run, nie `main`, nie dispatch | `recovery: …` | brak uprawnienia | właścicielka uruchamia sama, nowy dispatch |
