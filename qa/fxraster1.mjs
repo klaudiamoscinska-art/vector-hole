@@ -283,7 +283,7 @@ async function sameChecks(dir, baseDir) {
         if (k % 60 === 20) g.triggerEatFeedback(g.player.x + 30, g.player.y, '#50F0FA', k % 120 === 20 ? 30 : 8, true, g.player, 1);
         if (k % 10 === 0) {
           g.render(now / 1000);
-          hash.push([g.player, ...g.bots].map(h => [h.x.toFixed(4), h.y.toFixed(4), h.radius.toFixed(5), h.score].join()).join(';') + '@' + g.particles.map(p => [p.kind, p.shape || '', look[1] === 'classic' || look[1] === 'pryzmat' ? p.color : '', p.x.toFixed(3), p.y.toFixed(3), p.vx.toFixed(3), p.vy.toFixed(3), p.radius.toFixed(3), p.life.toFixed(4), p.rot.toFixed(3)].join()).join(';') + '@' + JSON.stringify(g.player.trail || []));
+          hash.push([g.player, ...g.bots].map(h => [h.x.toFixed(4), h.y.toFixed(4), h.radius.toFixed(5), h.score].join()).join(';') + '@' + g.particles.map(p => [p.kind, p.shape || '', look[1] === 'classic' || look[1] === 'pryzmat' ? p.color : '', p.x.toFixed(3), p.y.toFixed(3), p.vx.toFixed(3), p.vy.toFixed(3), p.radius.toFixed(3), p.life.toFixed(4), p.rot.toFixed(3)].join()).join(';') + '@' + JSON.stringify((g.player.trail || []).map(({ x, y, t }) => [x, y, t])));
         }
       }
       return { hash: JSON.stringify(hash), particles: hash.reduce((s, h) => s + h.split('@')[1].split(';').length, 0), calls: window.__qaRandomCalls };
