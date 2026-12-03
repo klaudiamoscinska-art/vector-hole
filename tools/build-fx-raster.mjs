@@ -183,7 +183,14 @@ await page.evaluate(() => {
     if (o.kind === 'band' && o.solid) for (let i = 3; i < p.length; i += 4) p[i] = Math.pow(p[i], o.solid);   // a trail is drawn half opaque: its see-through body gets denser first
     log.chroma = recolor(p, o.to, o.gray);
     const c = finish(p, w, h, o.kind === 'band' ? [4, 3] : o.kind === 'bar' ? [0.5, 3] : [4, 4]);
-    return { b64: await encode(c, o.q), w, h, core, log, png: c.toDataURL('image/png').split(',')[1] };
+    // how much of the height (about the middle) is not empty: of the picture, or of each tenth of a strip -- a frame stamps no empty rows
+    const a = c.getContext('2d').getImageData(0, 0, w, h).data, parts = o.kind === 'band' ? 10 : 1, tall = [];
+    for (let i = 0; i < parts; i++) {
+      let reach = 0;
+      for (let y = 0; y < h; y++) for (let x = Math.floor(i * w / parts); x < (i + 1) * w / parts; x++) if (a[(y * w + x) * 4 + 3] > 1) reach = Math.max(reach, Math.abs(y + 0.5 - h / 2) + 0.5);
+      tall.push(+Math.min(1, (reach + 1.5) * 2 / h).toFixed(2));
+    }
+    return { b64: await encode(c, o.q), w, h, core, tall: parts > 1 ? tall : tall[0], log, png: c.toDataURL('image/png').split(',')[1] };
   };
 });
 const src = {};
@@ -201,7 +208,7 @@ for (const o of Object.values(PICS)) if (o.own && find(o.own)) {
 const data = {}, meta = {}, log = [];
 for (const [name, o] of Object.entries(PICS)) {
   const r = await page.evaluate(([o, own]) => buildPic(o, own), [o, o.own && src[o.own] ? o.own : null]);
-  data[name] = r.b64; meta[name] = r.core ? { w: r.w, h: r.h, core: r.core } : { w: r.w, h: r.h };
+  data[name] = r.b64; meta[name] = r.core ? { w: r.w, h: r.h, core: r.core, tall: r.tall } : { w: r.w, h: r.h, tall: r.tall };
   fs.writeFileSync(path.join(OUT, name + '.png'), Buffer.from(r.png, 'base64'));
   const bytes = Buffer.from(r.b64, 'base64');
   log.push({ name, bytes: bytes.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex'), ...r.log });
@@ -211,7 +218,8 @@ const file = path.join(ROOT, 'fx-raster.js');
 fs.writeFileSync(file, [
   '// GG-FX-RASTER-01: the bitmaps of the Smuga trails, the Efekt particles and the Finisz decorations, WebP as data: URLs (release graph =',
   '// JS/CSS only). Built by tools/build-fx-raster.mjs from five sheets generated in ChatGPT (2026-12-03) from the owner\'s prompt; drawn by',
-  '// FX_RASTER in game.js. META: the picture\'s size in px; core = the part of it the solid shape takes (x, y), the rest is its glow.',
+  '// FX_RASTER in game.js. META: the picture\'s size in px; core = the part of it the solid shape takes (x, y), the rest is its glow;',
+  '// tall = how much of its height is not empty (a strip: of each tenth of its length).',
   'export const FX_RASTER_META = ' + JSON.stringify(meta) + ';',
   'export const FX_RASTER_DATA = {',
   Object.entries(data).map(([n, b]) => `  ${n}: 'data:image/webp;base64,${b}'`).join(',\n'),

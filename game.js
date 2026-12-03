@@ -4791,7 +4791,7 @@ const AURA_TRAIL = { gap: 0.3, step: 0.12, maxPts: 14, jump: 3, life: (r) => 0.9
 
 /* GG-FX-RASTER-01: Smuga, Efekt and Finisz painted from the bitmaps of fx-raster.js. An item is drawn either whole from its bitmaps or
    whole by the Canvas code below -- until its pictures are decoded, and for good when one fails. Decoded on demand, each once; the
-   round's own looks are asked for when it starts. Everything costly is made once and kept (stamps of three sizes, Klasyczny's in the
+   worn looks are asked for at the game's start and when a round starts. Everything costly is made once and kept (stamps of three sizes, Klasyczny's in the
    eaten object's color, a trail cut into slices -- all in lists with a limit): a frame only stamps, without filter, shadowBlur or a
    read-back. Looks only: points, lives, speeds, counts and random numbers are the Canvas code's. */
 const FX_TRAIL_PICS = { ribbon: ['trailEmber'], helix: ['trailVortex'], prism: ['trailPrism'], glow: ['trailGlow'], sparks: ['spark0', 'spark1', 'spark2'], pulse: ['pulse'] };
@@ -4805,6 +4805,12 @@ const FX_BANDS_MAX = 10;    // sliced strips kept (4 trails x 2 qualities, the w
 // A trail strip: its head end `head` r behind the vortex' middle (under the rim), at least `min` and at most `len` r long (a shorter
 // trail shows its head part, thinning out), at most `half` r wide to each side; alpha: how much of its light is added (what is under it stays visible); n slices (gfx 0: fewer).
 const FX_TRAIL = { head: 0.8, min: 3.5, len: 3.8, half: 0.76, n: 20, nLite: 11, alpha: 0.58 };
+// A canvas to paint a kept picture on: off the DOM where the browser can.
+const fxCanvas = (w, h) => {
+  if (typeof OffscreenCanvas === 'function') { try { const cv = new OffscreenCanvas(w, h); if (cv.getContext('2d')) return cv; } catch (e) { /* below */ } }
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  return cv;
+};
 const FX_RASTER = {
   pics: {},          // name -> { status: 'loading' | 'ready' | 'failed', img, done }
   stamps: new Map(), bands: new Map(),
@@ -4829,7 +4835,7 @@ const FX_RASTER = {
   },
   /** Calls fn once when every picture of a list is decoded (never when one fails). */
   whenReady(names, fn) { Promise.all(names.map(n => this.load(n).done)).then(() => { if (this.ready(names)) fn(); }); },
-  /** The worn looks' pictures, decoded while the round starts. */
+  /** Asks for the worn looks' pictures. */
   preload(save) {
     const aura = AURAS.find(a => a.id === save.auras.selected), eff = EAT_EFFECTS.find(e => e.id === save.effects.selected), od = OVERDRIVE_SKINS.find(o => o.id === save.overdriveSkins.selected);
     this.ready(FX_SHAPE_PICS.classic);   // the rivals' bites are Klasyczny
@@ -4852,8 +4858,7 @@ const FX_RASTER = {
     const key = name + size + (color || '');
     const had = this.stamps.get(key);
     if (had) return had;
-    const k = size / long, cv = document.createElement('canvas');
-    cv.width = Math.round(meta.w * k); cv.height = Math.round(meta.h * k);
+    const k = size / long, cv = fxCanvas(Math.round(meta.w * k), Math.round(meta.h * k));
     const c = cv.getContext('2d');
     c.imageSmoothingQuality = 'high';
     c.drawImage(im, 0, 0, cv.width, cv.height);
@@ -4871,8 +4876,7 @@ const FX_RASTER = {
     const key = name + n, had = this.bands.get(key);
     if (had) return had;
     const im = this.pics[name].img, { w, h } = FX_RASTER_META[name], cw = Math.ceil(2 * w / n), k = cw / (2 * w / n);
-    const make = () => { const cv = document.createElement('canvas'); cv.width = cw * (n + 1); cv.height = h; return cv; };
-    const cv = make(), c = cv.getContext('2d'), mask = make(), g = mask.getContext('2d');
+    const cv = fxCanvas(cw * (n + 1), h), c = cv.getContext('2d'), mask = fxCanvas(cw * (n + 1), h), g = mask.getContext('2d');
     for (let i = 0; i <= n; i++) {
       const x = i * cw;
       c.save(); c.beginPath(); c.rect(x, 0, cw, h); c.clip();
@@ -4884,6 +4888,8 @@ const FX_RASTER = {
     }
     c.globalCompositeOperation = 'destination-in'; c.drawImage(mask, 0, 0);
     cv.cw = cw;
+    const tall = FX_RASTER_META[name].tall, N = tall.length;   // each slice: the part of its height that is not empty
+    cv.tall = Array.from({ length: n + 1 }, (_, i) => Math.max(...tall.slice(clamp(Math.floor((i - 1) / n * N), 0, N - 1), Math.ceil((i + 1) / n * N))));
     return this.keep(this.bands, key, cv, FX_BANDS_MAX);
   }
 };
@@ -4926,10 +4932,10 @@ function sampleFxPath(pts, head, step, max) {
 function drawAuraTrailRaster(ctx, pts, r, kind, time, lite) {
   const still = prefersReducedMotion(), names = FX_TRAIL_PICS[kind];
   const m = ctx.getTransform(), dev = Math.hypot(m.a, m.b);
-  // x, y = where, (dx, dy) = the way the picture's right points, hw x hh = half its size
-  const put = (im, sx, sw, sh, x, y, dx, dy, hw, hh) => {
+  // x, y = where, (dx, dy) = the way the picture's right points, hw x hh = half its size, tall = the part of its height to draw
+  const put = (im, sx, sw, sh, x, y, dx, dy, hw, hh, tall) => {
     ctx.setTransform(m.a * dx + m.c * dy, m.b * dx + m.d * dy, m.c * dx - m.a * dy, m.d * dx - m.b * dy, m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f);
-    ctx.drawImage(im, sx, 0, sw, sh, -hw, -hh, hw * 2, hh * 2);
+    ctx.drawImage(im, sx, sh * (1 - tall) / 2, sw, sh * tall, -hw, -hh * tall, hw * 2, hh * 2 * tall);
   };
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
@@ -4942,7 +4948,7 @@ function drawAuraTrailRaster(ctx, pts, r, kind, time, lite) {
       const name = names[v], meta = FX_RASTER_META[name], half = Math.max(5, r * (v === 1 ? 0.28 : 0.25) * (0.4 + 0.6 * fade)), long = Math.max(meta.w, meta.h);
       const im = FX_RASTER.stamp(name, half * 2 * dev);
       ctx.globalAlpha = 0.5 * Math.min(1, fade * 1.6);
-      put(im, 0, im.width, im.height, p.x - dy * side, p.y + dx * side, v === 2 ? dx : 1, v === 2 ? dy : 0, half * meta.w / long, half * meta.h / long);
+      put(im, 0, im.width, im.height, p.x - dy * side, p.y + dx * side, v === 2 ? dx : 1, v === 2 ? dy : 0, half * meta.w / long, half * meta.h / long, meta.tall);
     }
   } else if (kind === 'pulse') {
     const P = sampleFxPath(pts, r * 0.95, r * (lite ? 0.8 : 0.5), lite ? 3 : 6), meta = FX_RASTER_META.pulse;
@@ -4951,7 +4957,7 @@ function drawAuraTrailRaster(ctx, pts, r, kind, time, lite) {
       const ex = a === b ? pts[pts.length - 1].x - P.x[j] : P.x[a] - P.x[b], ey = a === b ? pts[pts.length - 1].y - P.y[j] : P.y[a] - P.y[b], d = Math.hypot(ex, ey) || 1;
       const half = r * 0.62 * (1 - P.a[j] * 0.6) * (1 - j * 0.06) / meta.core[1], im = FX_RASTER.stamp('pulse', half * 2 * dev);
       ctx.globalAlpha = 0.55 * (1 - P.a[j]);
-      if (ctx.globalAlpha > 0.02) put(im, 0, im.width, im.height, P.x[j], P.y[j], ex / d, ey / d, half * 0.72, half);
+      if (ctx.globalAlpha > 0.02) put(im, 0, im.width, im.height, P.x[j], P.y[j], ex / d, ey / d, half * 0.72, half, meta.tall);
     }
   } else {
     const T = FX_TRAIL, n = lite ? T.nLite : T.n, L = Math.min(r * T.len, fxTrailLength(pts) - r * T.head), whole = Math.max(L, r * T.min), step = whole / n;
@@ -4975,7 +4981,7 @@ function drawAuraTrailRaster(ctx, pts, r, kind, time, lite) {
       if (ctx.globalAlpha < 0.008) continue;
       // Zawirowanie still twists while it moves (it was the only moving trail)
       const sway = kind === 'helix' && !still ? Math.sin(time * 6 + j * 18 / n) * hh * 0.16 * Math.min(1, j / 3) : 0;
-      put(band, (n - j) * cw, cw, ch, P.x[j] - dy * sway, P.y[j] + dx * sway, dx, dy, step * bend, hh);
+      put(band, (n - j) * cw, cw, ch, P.x[j] - dy * sway, P.y[j] + dx * sway, dx, dy, step * bend, hh, band.tall[n - j]);
     }
   }
   ctx.restore();
@@ -5060,7 +5066,8 @@ function drawEffectShape(ctx, shape, x, y, size, rot, color, vx, vy) {
     const meta = FX_RASTER_META[shape], hw = size * FX_SHAPE_HALF[shape] / meta.core[0], hh = hw * meta.h / meta.w;
     ctx.translate(x, y);
     ctx.rotate(shape === 'pixel' || shape === 'prism' ? rot : Math.atan2(vy, vx));
-    ctx.drawImage(FX_RASTER.stamp(shape, hw * 2 * FX_RASTER.scale), -hw, -hh, hw * 2, hh * 2);
+    const im = FX_RASTER.stamp(shape, hw * 2 * FX_RASTER.scale), k = meta.tall;
+    ctx.drawImage(im, 0, im.height * (1 - k) / 2, im.width, im.height * k, -hw, -hh * k, hw * 2, hh * 2 * k);
     return;
   }
   ctx.fillStyle = color; ctx.strokeStyle = color;
@@ -5205,7 +5212,8 @@ class Particle {
       ctx.globalAlpha = Math.min(1, t * 2);
       ctx.translate(this.x, this.y);
       ctx.rotate(Math.atan2(this.vy, this.vx));
-      ctx.drawImage(FX_RASTER.stamp('classic', len * 1.1 * FX_RASTER.scale, this.color), this.radius - len, -hh, len * 1.1, hh * 2);
+      const im = FX_RASTER.stamp('classic', len * 1.1 * FX_RASTER.scale, this.color), k = FX_RASTER_META.classic.tall;
+      ctx.drawImage(im, 0, im.height * (1 - k) / 2, im.width, im.height * k, this.radius - len, -hh * k, len * 1.1, hh * 2 * k);
     } else if (this.kind === 'suck') {
       ctx.globalAlpha = Math.min(1, t * 2);
       ctx.strokeStyle = this.color;
@@ -13844,6 +13852,7 @@ class Game {
     });
     this.state = GameState.MENU;
     this.showScreen('mainMenu'); // also renders the bottom nav for the initial screen
+    FX_RASTER.preload(this.save); // the worn looks are painted from the first frame of the first round
     this.analytics.track('session_start', { sessionId: this.sessionId, configVersion: CONFIG.version });
     this.trackRetention();
     this.renderConsentBar();

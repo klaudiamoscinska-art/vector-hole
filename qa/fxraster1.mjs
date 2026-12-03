@@ -12,11 +12,13 @@
 //  - FX-6 caches: stamps and strips inside their limits with hundreds of colors; a second frame makes no new canvas; no filter,
 //         shadowBlur or getImageData in the raster code; decoding on demand
 //  - FX-7 finale: every mark inside the banner's room, nothing on the headline's letters, side marks only when there is room
+//  - FX-9 cost: a whole frame of a round with each look worn, its bitmaps decoded, against the same frame on Canvas, rasterized on the GPU
+//         (full Chromium, as perf1 --gpu); the software rasterizer's numbers are printed too (no gate); the load time (--base)
 //  - FX-8 Warsztat: painted icons on both tabs, the Finisz Klasyczny one unchanged, no outside request, no errors
-// Usage: node qa/fxraster1.mjs [--base=DIR] [--only=module,color,fallback,trail,same,cache,finish,icons]
+// Usage: node qa/fxraster1.mjs [--base=DIR] [--only=module,color,fallback,trail,same,cache,finish,icons,cost]
 import fs from 'node:fs';
 import path from 'node:path';
-import { serve, openGame, veteranSave, report, ROOT, OUT, isMain, frozenDateScript, QA_RANDOM } from './lib.mjs';
+import { chromium, serve, openGame, veteranSave, report, ROOT, OUT, isMain, frozenDateScript, QA_RANDOM } from './lib.mjs';
 import { NO_BITMAPS } from './city2.mjs';
 
 const arg = (n, d) => { const a = process.argv.find((x) => x.startsWith('--' + n + '=')); return a ? a.slice(n.length + 3) : d; };
@@ -330,9 +332,10 @@ async function cacheChecks(dir) {
     p.getImageData = function (...a) { reads++; return rb.apply(this, a); };
     frame();
     const real = document.createElement.bind(document);
+    const Off = window.OffscreenCanvas; if (Off) window.OffscreenCanvas = class extends Off { constructor(w, h) { super(w, h); made++; } };
     document.createElement = (t, ...a) => { if (t === 'canvas') made++; return real(t, ...a); };
     frame(); frame();
-    document.createElement = real;
+    document.createElement = real; if (Off) window.OffscreenCanvas = Off;
     Object.defineProperty(p, 'shadowBlur', db); if (df) Object.defineProperty(p, 'filter', df); p.getImageData = rb;
     const all = [...F.stamps.values(), ...F.bands.values()];
     return { many, max: fx.FX_STAMPS_MAX, bands, bmax: fx.FX_BANDS_MAX, kept: all.length, made, blur, filt, reads, mb: +(all.reduce((s, q) => s + q.width * q.height * 4, 0) / 1048576).toFixed(1) };
@@ -347,8 +350,56 @@ async function cacheChecks(dir) {
     g.startRound({ seed: 5 }); fxStop();
     return { before, after: Object.keys(fx.FX_RASTER.pics).sort() };
   });
-  out.push(report('FX-6 decoding on demand: nothing before the first round, then the worn looks (and Klasyczny, the rivals\') only', !st.before.length && st.after.join() === ['classic', 'rift', 'trailEmber', 'wave'].join(), JSON.stringify(st)));
+  out.push(report('FX-6 decoding on demand: at the start only the worn looks (a new player: Klasyczny, rivals bite with it too), in a round the looks worn then', st.before.join() === 'classic' && st.after.join() === ['classic', 'rift', 'trailEmber', 'wave'].join(), JSON.stringify(st)));
   await q.close();
+  return out;
+}
+
+async function costChecks(dir, baseDir) {
+  const out = [], all = { gpu: [], software: [] }, launch = chromium.launch;
+  for (const mode of ['gpu', 'software']) for (const [w, h, dsf, r] of [[390, 844, 3, 34], [390, 844, 3, 90], [1280, 720, 1, 46]]) {
+    const rows = all[mode];
+    if (mode === 'gpu') chromium.launch = (o = {}) => launch.call(chromium, { ...o, channel: 'chromium' });
+    // (willReadFrequently: false -- the reading that ends a measure must not move the canvas to the CPU)
+    const g = await open(dir, { viewport: { width: w, height: h }, mobile: w < 600, deviceScaleFactor: dsf, initScript: "{ const p = HTMLCanvasElement.prototype, f = p.getContext; p.getContext = function (t, o) { return f.call(this, t, t === '2d' && !o ? { willReadFrequently: false } : o); }; }" });
+    chromium.launch = launch;
+    await g.page.addScriptTag({ content: QA_RANDOM });
+    rows.push(...await g.page.evaluate(async ({ w, h, dsf, r }) => {
+      await fxReady();
+      const F = fx.FX_RASTER, real = F.ready, G = window.game, res = [], now = performance.now.bind(performance);
+      const med = (a) => a.slice().sort((x, y) => x - y)[a.length >> 1];
+      for (const gfx of [2, 0]) for (const [aura, eff] of [['none', 'classic'], ['spark', 'classic'], ['ember', 'classic'], ['impuls', 'classic'], ['pryzmat', 'classic'], ['none', 'pixel_burst'], ['none', 'neon_rose'], ['none', 'violet_rift'], ['none', 'pryzmat']]) {
+        window.__qaSeedRandom(5); let t = 1e6; performance.now = () => t;
+        G.save.auras.selected = aura; G.save.effects.selected = eff;
+        G.startRound({ seed: 77 }); fxStop(); G.paused = false; G.applyGfx(gfx);
+        G.checkEvolutionTriggers = () => {}; G.checkOverdriveTrigger = () => {};
+        const P = G.player; P.auraId = aura; P.x = P.y = 1500; P.setRadius(r); P.invulnerableUntil = Infinity; G.pointerScreen = null;
+        G.bots.forEach((b, i) => { b.x = 120 + i * 70; b.y = 120; b.setRadius(15); b.update = function () {}; });
+        for (let f = 0; f < 50; f++) { const b = f / 40; G.keyDir = { x: Math.cos(b), y: Math.sin(b) }; t += 33; G.update(1 / 30); G.render(f / 30); }
+        for (let k = 0; k < 3; k++) G.triggerEatFeedback(P.x + 40 - k * 40, P.y + 20, ['#50F0FA', '#EFCB63', '#46D99A'][k], 30, true, P, 1);
+        G.banner = null; performance.now = now;
+        const T = { painted: [], canvas: [] };
+        for (let rep = 0; rep < 16; rep++) for (const k of rep % 2 ? ['canvas', 'painted'] : ['painted', 'canvas']) {
+          F.ready = k === 'painted' ? real : () => false;
+          for (let i = 0; i < 4; i++) G.render(3);
+          const t0 = now(); for (let i = 0; i < 12; i++) G.render(3); G.ctx.getImageData(0, 0, 1, 1); T[k].push((now() - t0) / 12);
+        }
+        F.ready = real;
+        res.push({ view: `${w}x${h}@${dsf} r${r} gfx${gfx}`, look: aura === 'none' ? eff : aura, painted: +med(T.painted).toFixed(2), canvas: +med(T.canvas).toFixed(2), particles: G.particles.length });
+      }
+      return res;
+    }, { w, h, dsf, r }));
+    await g.close();
+  }
+  const short = (l) => JSON.stringify(l.map(v => [v.view, v.look, v.painted, v.canvas])), mean = (l, k) => +(l.reduce((q, v) => q + v[k], 0) / l.length).toFixed(2);
+  out.push(report('FX-9 a whole frame of a round with each look worn (driving on a bend, 3 bites on screen, bitmaps decoded), on the GPU: painted <= Canvas x 1.1 + 1 ms each, on average <= Canvas + 0.3 ms', all.gpu.length === 54 && all.gpu.every(v => v.particles > 0 && v.painted <= v.canvas * 1.1 + 1) && mean(all.gpu, 'painted') <= mean(all.gpu, 'canvas') + 0.3, `average ${mean(all.gpu, 'painted')} vs ${mean(all.gpu, 'canvas')} ms ` + short(all.gpu)));
+  console.log(`  FX-9 info, software rasterizer: average ${mean(all.software, 'painted')} (bitmaps) vs ${mean(all.software, 'canvas')} ms (Canvas) ` + short(all.software));
+  if (baseDir) {
+    const boot = async (d) => { const s = await serve({ root: d }), g = await openGame(s.url, { viewport: { width: 390, height: 844 }, mobile: true }); const v = await g.page.evaluate(() => performance.getEntriesByType('navigation')[0].loadEventEnd); await g.browser.close(); s.server.close(); return v; };
+    const A = [], B = []; for (let i = 0; i < 7; i++) for (const k of i % 2 ? ['b', 'a'] : ['a', 'b']) (k === 'a' ? A : B).push(await boot(k === 'a' ? baseDir : dir));
+    const m = (l) => Math.round(l.slice().sort((x, y) => x - y)[3]);
+    out.push(report('FX-9 the start: load time within 150 ms of the base (median of 7, alternating)', m(B) - m(A) <= 150, JSON.stringify({ baseMs: m(A), candidateMs: m(B) })));
+  }
   return out;
 }
 
@@ -392,7 +443,7 @@ async function iconChecks(dir) {
 export async function runFxRasterChecks(baseRoot) {
   fs.mkdirSync(DIR, { recursive: true });
   const dir = copyRoot(ROOT, 'cand'), baseDir = baseRoot ? copyRoot(path.resolve(baseRoot), 'base') : null, out = [];
-  const parts = { module: () => moduleChecks(dir), color: () => colorChecks(dir), fallback: () => fallbackChecks(dir, baseDir), trail: () => trailChecks(dir), same: () => sameChecks(dir, baseDir), cache: () => cacheChecks(dir), finish: () => finishChecks(dir), icons: () => iconChecks(dir) };
+  const parts = { module: () => moduleChecks(dir), color: () => colorChecks(dir), fallback: () => fallbackChecks(dir, baseDir), trail: () => trailChecks(dir), same: () => sameChecks(dir, baseDir), cache: () => cacheChecks(dir), finish: () => finishChecks(dir), icons: () => iconChecks(dir), cost: () => costChecks(dir, baseDir) };
   for (const [k, fn] of Object.entries(parts)) if (want(k)) out.push(...await fn());
   return out;
 }
