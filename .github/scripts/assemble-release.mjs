@@ -75,8 +75,9 @@ export const FROZEN = {
 };
 // Retention (see docs: E3 retention). Git does not record publications, so
 // without a ledger the rule is deliberately generous; `max` never drops a
-// release -- going over it is an error for a human to decide.
-export const RETENTION = { days: 30, min: 5, max: 60, maxBytes: 400 * 1024 * 1024 };
+// release -- going over it is an error for a human to decide. maxBytes: 600 MiB
+// (owner's decision 2026-12-02; was 400).
+export const RETENTION = { days: 30, min: 5, max: 60, maxBytes: 600 * 1024 * 1024 };
 // The workflow's `on.push.paths` (qa/release.mjs checks the two stay equal).
 export const DEPLOY_PATHS = ['index.html', 'style.css', 'game.js', '**.js', '**.css', '.github/scripts/**', '.github/workflows/deploy-pages.yml'];
 // A commit belongs to the versioned era when it carries this script.

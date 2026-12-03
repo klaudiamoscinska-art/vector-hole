@@ -8062,29 +8062,31 @@ function stampHoleLayer(ctx, style, layer, col, devR, r, rot, scale = 1) {
 /** Cheap stable per-object phase so neighbours don't bob in sync. */
 function artSeed(x, y) { return ((x * 0.013 + y * 0.029) % (Math.PI * 2)); }
 
-/* GG-HOLE-RASTER-01: three looks painted from bitmaps (hole-raster.js): Horyzont, Gorący Róż, Kryształ. A look is drawn either whole
+/* GG-HOLE-RASTER-01 / -02: the ten looks painted from bitmaps (hole-raster.js). A look is drawn either whole
    from its bitmaps or whole by HOLE_LOOKS -- never mixed: until every picture of a look is decoded (and for good when one fails)
    it stays the Canvas look; when the last one arrives the look's cached sprites are dropped at once and painted anew.
    The bitmap look is the same look object (ext, spin, flow, pulse -- nothing but the picture changes) whose disk / inner / rim / crown
    stamp a bitmap into the cached sprite, so the layer painter (the black disk clipped to R, the gravity well, rim + crown = ring), the
    mirror of GG-UX-03 and every size limit of the cache hold for both. The bitmaps are stored so that, mirrored, every arm trails its
    own spin. Another color than the skin's own (a rival's) keeps the bitmap's lightness and takes the color, once, while the sprite is
-   made: a frame only stamps. Looks only. */
-const HOLE_RASTER_OWN = { horizon: '#50F0FA', plasma: '#FF54AD', crystal: '#8ce8ff' };   // the color each look was painted in
+   made: a frame only stamps. The many-colored looks no rival wears (Biała Plazma, Aurora Finału, Pryzmat) and Horyzont are never
+   recolored. Decoded on demand: the look being drawn at once, then the rivals' looks one at a time; the rest only when something
+   draws them (the Warsztat). Looks only. */
+const HOLE_RASTER_OWN = { horizon: '#50F0FA', tech: '#50F0FA', plasma: '#FF54AD', toxic: '#46D99A', galaxy: '#9875FF', sun: '#EFCB63', crystal: '#8ce8ff' };   // the color each look was painted in
+const HOLE_RASTER_FIXED = { horizon: true, storm: true, aurora: true, prism: true };   // always the painted colors
 // Keeping the lightness turns a dark gold olive: a gold rival takes a warmer hue and a warm light on top, [color, light].
 const HOLE_RASTER_WARM = { '#efcb63': ['#FFAE24', 'rgba(255, 206, 110, 0.35)'] };
 const HOLE_RASTER = {
   looks: {},        // style -> { status: 'loading' | 'ready' | 'failed', img: { disk, heart, rim, crown } }
   started: false, scratch: null,
-  /** The first vortex sprite asked for decodes its own look at once; the other looks follow, one at a time. */
+  /** The first vortex sprite asked for decodes its own look at once; the rivals' looks follow, one at a time. */
   start(first) {
     this.started = true;
-    const rest = Object.keys(HOLE_RASTER_DATA).filter(k => k !== first);
-    if (HOLE_RASTER_DATA[first]) this.load(first);
-    rest.forEach((k, i) => setTimeout(() => this.load(k), 250 + i * 250));
+    this.load(first);
+    BOT_STYLES.filter(k => k !== first).forEach((k, i) => setTimeout(() => this.load(k), 250 + i * 250));
   },
   load(style) {
-    if (this.looks[style]) return;
+    if (this.looks[style] || !HOLE_RASTER_DATA[style]) return;
     const L = this.looks[style] = { status: 'loading', img: {}, look: null };
     try {
       const jobs = Object.entries(HOLE_RASTER_DATA[style]).map(([part, url]) => {
@@ -8101,7 +8103,7 @@ const HOLE_RASTER = {
   },
   /** The look to paint `style` with: the bitmap one when it is whole, else HOLE_LOOKS[style]. */
   look(style) {
-    if (!this.started) this.start(style);
+    if (!this.started) this.start(style); else if (!this.looks[style]) this.load(style);
     const L = this.looks[style];
     return L && L.status === 'ready' ? L.look : HOLE_LOOKS[style];
   },
@@ -8115,7 +8117,7 @@ const HOLE_RASTER = {
     const half = HOLE_RASTER_META.half[style][part] * R / HOLE_RASTER_META.r, s = half * 2;
     const twice = part === 'rim' && R < 48 ? 2 : 1;   // a small vortex: the thin ring stamped twice, so its edge still reads
     c.imageSmoothingQuality = 'high';
-    if (col.toLowerCase() === HOLE_RASTER_OWN[style].toLowerCase() || style === 'horizon') { for (let i = 0; i < twice; i++) c.drawImage(im, -half, -half, s, s); return; }
+    if (HOLE_RASTER_FIXED[style] || col.toLowerCase() === HOLE_RASTER_OWN[style].toLowerCase()) { for (let i = 0; i < twice; i++) c.drawImage(im, -half, -half, s, s); return; }
     const n = Math.ceil(s), t = this.scratch || (this.scratch = document.createElement('canvas'));
     t.width = t.height = n;   // (also clears it)
     const g = t.getContext('2d');

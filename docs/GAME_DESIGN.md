@@ -25,10 +25,10 @@ maź z bąblami; Ultrafiolet — galaktyka z orbitą; Neonowe Złoto — słońc
 z wyładowaniami; Aurora Finału — wstęgi zorzy; Kryształ — szlifowana przesłona z odłamkami; Pryzmat — rozszczepione
 światło. Większy wir wciąga mocniej (płynnie, bez progów). To wyłącznie wygląd: promień, zasięg, tempo
 i punktacja są takie same dla każdej skórki. Rywale noszą te same wyglądy w swoich kolorach.
-**Malowane wiry (GG-HOLE-RASTER-01, próba na trzech):** Horyzont, Gorący Róż i Kryształ są malowane z bitmap
-(dysk, serce, obręcz, korona); pomysł, kolor, prędkości obrotu i rozmiary bez zmian. Gracz ma oryginalne barwy,
-rywal (plazma, kryształ) tę samą bitmapę w swoim kolorze. Zanim obrazy się wczytają — albo gdy się nie wczytają —
-cały wir jest rysowany jak dotąd. Pozostałe siedem wyglądów bez zmian.
+**Malowane wiry (GG-HOLE-RASTER-01 i -02):** wszystkie dziesięć wyglądów jest malowanych z bitmap (dysk, serce,
+obręcz, korona); pomysł, kolor, prędkości obrotu i rozmiary bez zmian. Gracz ma oryginalne barwy, rywal tę samą
+bitmapę w swoim kolorze. Biała Plazma, Aurora Finału i Pryzmat są wielobarwne i nosi je tylko gracz: nigdy nie są
+przebarwiane. Zanim obrazy się wczytają — albo gdy się nie wczytają — cały wir jest rysowany jak dotąd.
 **Lustrzane wiry (GG-UX-03, decyzja właścicielki):** rysunek każdej warstwy jest odbity lustrzanie (lewo ↔ prawo)
 już w pamięci podręcznej sprite'a, a potem obracany o ten sam kąt co wcześniej — kierunki i prędkości obrotu
 (`look.spin`), kolory, promienie, hitboxy, pochłanianie, smugi, dysk akrecyjny i cząstki bez zmian. Ramiona
