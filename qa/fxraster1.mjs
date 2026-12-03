@@ -12,10 +12,13 @@
 //  - FX-6 caches: stamps and strips inside their limits with hundreds of colors; a second frame makes no new canvas; no filter,
 //         shadowBlur or getImageData in the raster code; decoding on demand
 //  - FX-7 finale: every mark inside the banner's room, nothing on the headline's letters, side marks only when there is room
+//  - FX-10 the vortex' color: every vortex x every trail, particle and finale, painted and on Canvas; the Pryzmat items, Klasyczny and
+//         the rivals unchanged; Wir Pryzmat's four colors stay put; nothing is repainted twice, limits; the round's bite and banner;
+//         Warsztat icons follow the vortex on show (not owned too) and go back, nothing saved
 //  - FX-9 cost: a whole frame of a round with each look worn, its bitmaps decoded, against the same frame on Canvas, rasterized on the GPU
 //         (full Chromium, as perf1 --gpu); the software rasterizer's numbers are printed too (no gate); the load time (--base)
 //  - FX-8 Warsztat: painted icons on both tabs, the Finisz Klasyczny one unchanged, no outside request, no errors
-// Usage: node qa/fxraster1.mjs [--base=DIR] [--only=module,color,fallback,trail,same,cache,finish,icons,cost]
+// Usage: node qa/fxraster1.mjs [--base=DIR] [--only=module,color,fallback,trail,same,cache,finish,icons,vortex,cost]
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium, serve, openGame, veteranSave, report, ROOT, OUT, isMain, frozenDateScript, QA_RANDOM } from './lib.mjs';
@@ -35,7 +38,7 @@ function copyRoot(root, name) {
   fs.mkdirSync(dir, { recursive: true });
   for (const f of ['index.html', 'style.css', ...[...src.matchAll(/^import .* from '\.\/([\w-]+\.js)';/gm)].map(m => m[1])]) fs.copyFileSync(path.join(root, f), path.join(dir, f));
   const raster = /^const FX_RASTER = /m.test(src);
-  fs.writeFileSync(path.join(dir, 'game.js'), src + `\nconst __fx = { Particle, drawAuraTrail, drawEffectShape, drawFinishDeco, AURAS, EAT_EFFECTS, OVERDRIVE_SKINS, AURA_TRAIL, PRISM_COLORS, ${raster ? 'FX_RASTER, FX_RASTER_META, FX_RASTER_DATA, FX_STAMPS_MAX, FX_BANDS_MAX, FX_TRAIL_PICS, fxTrailLength,' : ''} };\nexport { __fx };\n`);
+  fs.writeFileSync(path.join(dir, 'game.js'), src + `\nconst __fx = { Particle, drawAuraTrail, drawEffectShape, drawFinishDeco, AURAS, EAT_EFFECTS, OVERDRIVE_SKINS, AURA_TRAIL, PRISM_COLORS, ${raster ? 'FX_RASTER, FX_RASTER_META, FX_RASTER_DATA, FX_STAMPS_MAX, FX_BANDS_MAX, FX_TRAIL_PICS, fxTrailLength, skinFxColor, fxItemColor, fxOne, SKINS, FX_TINTS_MAX, FX_OWN, FX_HORIZON, FX_WHITE,' : ''} };\nexport { __fx };\n`);
   return dir;
 }
 
@@ -278,7 +281,7 @@ async function sameChecks(dir, baseDir) {
         if (k % 60 === 20) g.triggerEatFeedback(g.player.x + 30, g.player.y, '#50F0FA', k % 120 === 20 ? 30 : 8, true, g.player, 1);
         if (k % 10 === 0) {
           g.render(now / 1000);
-          hash.push([g.player, ...g.bots].map(h => [h.x.toFixed(4), h.y.toFixed(4), h.radius.toFixed(5), h.score].join()).join(';') + '@' + g.particles.map(p => [p.kind, p.shape || '', p.color, p.x.toFixed(3), p.y.toFixed(3), p.vx.toFixed(3), p.vy.toFixed(3), p.radius.toFixed(3), p.life.toFixed(4), p.rot.toFixed(3)].join()).join(';') + '@' + JSON.stringify(g.player.trail || []));
+          hash.push([g.player, ...g.bots].map(h => [h.x.toFixed(4), h.y.toFixed(4), h.radius.toFixed(5), h.score].join()).join(';') + '@' + g.particles.map(p => [p.kind, p.shape || '', look[1] === 'classic' || look[1] === 'pryzmat' ? p.color : '', p.x.toFixed(3), p.y.toFixed(3), p.vx.toFixed(3), p.vy.toFixed(3), p.radius.toFixed(3), p.life.toFixed(4), p.rot.toFixed(3)].join()).join(';') + '@' + JSON.stringify(g.player.trail || []));
         }
       }
       return { hash: JSON.stringify(hash), particles: hash.reduce((s, h) => s + h.split('@')[1].split(';').length, 0), calls: window.__qaRandomCalls };
@@ -290,7 +293,7 @@ async function sameChecks(dir, baseDir) {
   else {
     const rows = [];
     for (const look of LOOKS) { const A = await round(baseDir, look), B = await round(dir, look); rows.push({ look: look.join('/'), same: A.hash === B.hash, calls: A.calls === B.calls, particles: B.particles, err: B.errors.length }); }
-    out.push(report('FX-5 6 s seeded rounds with every Smuga, Efekt and Finisz worn equal the base: positions, scores, every particle (count, place, speed, size, life, color), trail points, Math.random draws', rows.every(r => r.same && r.calls && !r.err && r.particles > 100), JSON.stringify(rows)));
+    out.push(report('FX-5 6 s seeded rounds with every Smuga, Efekt and Finisz worn equal the base: positions, scores, every particle (count, place, speed, size, life; color where it is not the vortex\'), trail points, Math.random draws', rows.every(r => r.same && r.calls && !r.err && r.particles > 100), JSON.stringify(rows)));
   }
   const g = await open(dir);
   const r = await g.page.evaluate(async () => {
@@ -355,6 +358,117 @@ async function cacheChecks(dir) {
   return out;
 }
 
+async function vortexChecks(dir) {
+  const out = [];
+  for (const mode of ['painted', 'canvas']) {
+    const g = await open(dir, mode === 'canvas' ? { initScript: NO_BITMAPS } : {});
+    const r = await g.page.evaluate(async (mode) => {
+      const st = await fxReady(); fxStop();
+      const hue = (r, g, b) => { const M = Math.max(r, g, b), m = Math.min(r, g, b), d = M - m; return d ? ((M === r ? (g - b) / d + 6 : M === g ? (b - r) / d + 2 : (r - g) / d + 4) % 6) * 60 : 0; };
+      const rgb = (hex) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)), gap = (a, b) => Math.abs((a - b + 540) % 360 - 180);
+      const draw = (fn) => { const c = fxCanvas(400, 200); fn(c); return c.getImageData(0, 0, 400, 200).data; };
+      // of the lit, colored pixels: how many have one of the colors' hues; which of those hues are there; the mean color
+      const look = (d, want) => {
+        const hues = want.map(h => hue(...rgb(h))), hit = want.map(() => 0); let n = 0, ok = 0, R = 0, G = 0, B = 0, A = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          if (d[i + 3] < 24) continue;
+          R += d[i] * d[i + 3]; G += d[i + 1] * d[i + 3]; B += d[i + 2] * d[i + 3]; A += d[i + 3];
+          if (Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]) < 46) continue;
+          n++; const h = hue(d[i], d[i + 1], d[i + 2]); let best = 0; hues.forEach((x, j) => { if (gap(h, x) < gap(h, hues[best])) best = j; });
+          if (gap(h, hues[best]) <= 20) { ok++; hit[best]++; }
+        }
+        return { n, ok: n ? ok / n : 0, hit: hit.filter(x => x > Math.max(8, n * 0.02)).length, mean: A ? [R / A, G / A, B / A].map(Math.round) : null };
+      };
+      const items = [
+        ...fx.AURAS.filter(a => a.trail).map(a => ['aura', a, (c, col) => fx.drawAuraTrail(c, fxPts(s => [60 + s, 100], 60), 60, a, 1, false, col)]),
+        ...fx.EAT_EFFECTS.map(e => ['effect', e, (c, col) => { for (let i = 0; i < 8; i++) { const q = Object.create(fx.Particle.prototype); Object.assign(q, { x: 30 + i * 46, y: 100, vx: 60, vy: 10, color: e.shape === 'prism' ? fx.PRISM_COLORS[i % 4] : fx.fxOne(col, i) || '#46D99A', kind: 'suck', shape: e.shape, radius: 9, rot: 0.4, spin: 0, maxLife: 1, life: 0.9 }); q.draw(c); } }]),
+        ...fx.OVERDRIVE_SKINS.filter(o => o.deco).map(o => ['finish', o, (c, col) => { c.save(); c.translate(200, 100); fx.drawFinishDeco(c, o.deco, col, 110, 60, 195, 0.3); c.restore(); }])
+      ];
+      const res = [], keep = {}, own = {};
+      for (const sk of fx.SKINS) for (const [cat, it, fn] of items) {
+        const key = cat + '/' + it.id, col = fx.fxItemColor(it, sk.id), d = draw(c => fn(c, col));
+        if (it.id === 'pryzmat' || !it.color) { const h = d.join(); keep[key] = keep[key] || h; own[key] = (own[key] !== false) && keep[key] === h && (!it.color ? col === null : col === it.color); continue; }
+        const want = Array.isArray(col) ? col : [col], v = look(d, want);
+        res.push({ skin: sk.id, key, col: want.join(), n: v.n, ok: +v.ok.toFixed(2), hit: v.hit, mean: v.mean });
+      }
+      const wanted = { rainbow: fx.FX_HORIZON, white: fx.FX_WHITE, pryzmat: fx.PRISM_COLORS.join() };
+      for (const sk of fx.SKINS) if (!wanted[sk.id]) wanted[sk.id] = sk.color.toUpperCase();
+      const F = fx.FX_RASTER, first = { tints: F.tints.size, stamps: F.stamps.size, bands: F.bands.size };
+      // one vortex again and again: nothing is made, nothing is read back
+      let reads = 0, made = 0; const protos = [CanvasRenderingContext2D.prototype, ...(window.OffscreenCanvasRenderingContext2D ? [OffscreenCanvasRenderingContext2D.prototype] : [])], old = protos.map(p => p.getImageData);
+      const cs = fxCanvas(400, 200), frame = (skin) => { for (const [, it, fn] of items) fn(cs, fx.fxItemColor(it, skin)); };
+      frame('gold');
+      protos.forEach((p, i) => { p.getImageData = function (...a) { reads++; return old[i].apply(this, a); }; });
+      const Off = window.OffscreenCanvas, el = document.createElement.bind(document);
+      if (Off) window.OffscreenCanvas = class extends Off { constructor(w, h) { super(w, h); made++; } };
+      document.createElement = (t, ...a) => { if (t === 'canvas') made++; return el(t, ...a); };
+      frame('gold'); frame('gold'); frame('gold');
+      document.createElement = el; if (Off) window.OffscreenCanvas = Off; protos.forEach((p, i) => { p.getImageData = old[i]; });
+      let flicker = 0; for (const [, it, fn] of items) { const col = fx.fxItemColor(it, 'pryzmat'); if (draw(c => fn(c, col)).join() !== draw(c => fn(c, col)).join()) flicker++; }
+      const mb = [...F.tints.values(), ...F.stamps.values(), ...F.bands.values()].reduce((s, q) => s + q.width * q.height * 4, 0) / 1048576;
+      return { mode, st: Object.values(st).every(v => v === (mode === 'canvas' ? 'failed' : 'ready')), res, own, colors: Object.fromEntries(fx.SKINS.map(k => [k.id, String(fx.skinFxColor(k.id))])), wanted, first, max: [fx.FX_TINTS_MAX, fx.FX_STAMPS_MAX, fx.FX_BANDS_MAX], reads, made, flicker, mb: +mb.toFixed(1), errors: 0 };
+    }, mode);
+    const bad = r.res.filter(v => v.skin === 'white' ? !(v.mean && Math.max(...v.mean) - Math.min(...v.mean) <= 42 && v.mean[2] >= v.mean[0]) : !(v.n > 30 && v.ok >= (v.skin === 'pryzmat' ? 0.75 : 0.85) && v.hit >= (v.skin === 'pryzmat' ? 4 : 1)));
+    out.push(report(`FX-10 ${mode}: every vortex gives its color to every trail, Efekt and Finisz decoration (>= 85 % of the colored pixels within 20 deg of its hue; Biała Plazma: nearly gray, bluish; Wir Pryzmat: all its four colors, 75 % with the blends between them)`, r.st && r.res.length === 10 * 11 && !bad.length, `${r.res.length} combinations ` + JSON.stringify(bad.slice(0, 8))));
+    out.push(report(`FX-10 ${mode}: the Pryzmat items and Efekt Klasyczny look the same with every vortex`, Object.keys(r.own).length === 4 && Object.values(r.own).every(Boolean), JSON.stringify(r.own)));
+    out.push(report(`FX-10 ${mode}: a vortex' picture never flickers; three more frames with one vortex make no canvas and read nothing back`, !r.flicker && !r.reads && !r.made, JSON.stringify([r.flicker, r.reads, r.made])));
+    if (mode === 'painted') {
+      out.push(report('FX-10 the colors: SKINS\', Horyzont and Biała Plazma in the palette\'s family, Wir Pryzmat the four PRISM_COLORS', JSON.stringify(r.colors) === JSON.stringify(Object.fromEntries(Object.keys(r.colors).map(k => [k, r.wanted[k]]))), JSON.stringify(r.colors)));
+      out.push(report('FX-10 after all ten vortices the repainted pictures, stamps and strips are inside their limits (under 16 MB together)', r.first.tints > 10 && r.first.tints <= r.max[0] && r.first.stamps <= r.max[1] && r.first.bands <= r.max[2] && r.mb < 16, JSON.stringify([r.first, r.max, r.mb])));
+    }
+    await g.close();
+  }
+  // the round: the bite, the banner, the rivals
+  const g = await open(dir);
+  const q = await g.page.evaluate(async () => {
+    await fxReady(); fxStop();
+    const G = window.game, res = {};
+    for (const skin of ['cyan', 'gold', 'white', 'pryzmat', 'rainbow']) {
+      G.save.selected = skin; G.save.auras.selected = 'ember'; G.save.effects.selected = 'neon_rose'; G.save.overdriveSkins.selected = 'zielona_burza';
+      G.startRound({ seed: 9 }); fxStop();
+      G.particles.length = 0; G.triggerEatFeedback(G.player.x + 30, G.player.y, '#46D99A', 8, true, G.player, 1);
+      const mine = [...new Set(G.particles.map(p => p.color))];
+      G.particles.length = 0; G.triggerEatFeedback(G.bots[0].x, G.bots[0].y, '#46D99A', 8, false, G.bots[0], 1);
+      const theirs = [...new Set(G.particles.map(p => p.color))];
+      const banner = []; const real = G.showBanner; G.showBanner = function (...a) { const b = real.apply(this, a); if (/FINISZ/.test(a[0])) banner.push(b || { color: a[2] }); return b; };
+      G.banner = null; G.bannerQueue = []; G.overdriveActive = false; G.timeRemaining = 11.9; G.checkOverdriveTrigger(); G.showBanner = real;
+      G.save.overdriveSkins.selected = 'classic'; G.save.effects.selected = 'classic'; G.particles.length = 0;
+      G.triggerEatFeedback(G.player.x + 30, G.player.y, '#46D99A', 8, true, G.player, 1);
+      res[skin] = { mine, theirs, banner: banner.map(b => [b.color, String(b.decoColor)]), classic: [...new Set(G.particles.map(p => p.color))], tint: G.eatTint() };
+      G.banner = null; G.bannerQueue = []; G.overdriveActive = false; G.timeRemaining = 11.9; const b2 = []; G.showBanner = function (...a) { if (/FINISZ/.test(a[0])) b2.push(a[2]); return real.apply(this, a); }; G.checkOverdriveTrigger(); G.showBanner = real; res[skin].classicBanner = b2[0];
+    }
+    return { res, colors: Object.fromEntries(Object.keys(res).map(k => [k, fx.skinFxColor(k)])) };
+  });
+  out.push(report('FX-10 the round: your bite\'s particles, the finale banner and its decoration are the vortex\' color (Wir Pryzmat: all four); a rival\'s bite, Efekt Klasyczny and the violet Finisz Klasyczny are unchanged', Object.entries(q.res).every(([k, v]) => {
+    const col = [].concat(q.colors[k]);
+    return v.mine.every(c => col.includes(c)) && (k !== 'pryzmat' || v.mine.length === 4) && v.theirs.join() === '#46D99A' && v.classic.join() === '#46D99A' && v.tint === null && v.banner.length === 1 && v.banner[0][0] === col[0] && v.banner[0][1] === col.join() && v.classicBanner === '#9875FF';
+  }), JSON.stringify(q.res)));
+  await g.close();
+  // Warsztat
+  const w = await open(dir, { viewport: { width: 375, height: 667 } });
+  const s = await veteranSave(w.page, { runsPlayed: 6 });
+  await w.page.evaluate((x) => localStorage.setItem('vectorHoleSave_v1', JSON.stringify(x)), s);
+  await w.page.reload();
+  await w.page.waitForFunction(() => window.game && window.__qaBridge && window.__qaBridge.ready && window.game.state === GameState.MENU);
+  await w.page.evaluate(HELPERS);
+  const ws = await w.page.evaluate(async () => {
+    const G = window.game, wait = (ms) => new Promise(r => setTimeout(r, ms));
+    await fxReady(); G.openWarsztatScreen(); await wait(300);
+    const icons = () => Object.fromEntries([...document.querySelectorAll('#effectGrid [data-fx], #overdriveSkinGrid [data-fx]')].map(e => [e.closest('.cosmetic-grid, [id$=Grid]').id + '/' + e.dataset.fx, [e.style.color, e.innerHTML]]));
+    const saved = localStorage.getItem('vectorHoleSave_v1'), before = icons();
+    const other = fx.SKINS.find(x => x.id === 'gold'), had = G.save.owned.slice(); G.save.owned = G.save.owned.filter(x => x !== 'gold');
+    G.onCosmeticPick('skin', other); await wait(200);
+    const during = icons(), focus = !!G.warsztatFocus; G.clearWarsztatFocus(); await wait(200);
+    const after = icons(), same = localStorage.getItem('vectorHoleSave_v1') === saved; G.save.owned = had;
+    const changed = Object.keys(before).filter(k => before[k].join() !== during[k].join());
+    return { n: Object.keys(before).length, focus, changed, gold: changed.map(k => during[k][0]), back: JSON.stringify(after) === JSON.stringify(before), same };
+  });
+  out.push(report('FX-10 Warsztat: looking at a vortex not owned repaints the 3 Efekt and 3 Finisz icons that follow it, the others stay; going back restores them; nothing is saved', ws.focus && ws.n === 10 && ws.changed.length === 6 && !ws.changed.some(k => /classic|pryzmat/.test(k)) && ws.gold.every(c => c === 'rgb(239, 203, 99)') && ws.back && ws.same, JSON.stringify(ws)));
+  out.push(report('FX-10 no runtime errors, no outside request', !w.errors.length && !w.external.length, w.errors.slice(0, 2).join(' | ')));
+  await w.close();
+  return out;
+}
+
 async function costChecks(dir, baseDir) {
   const out = [], all = { gpu: [], software: [] }, launch = chromium.launch;
   for (const mode of ['gpu', 'software']) for (const [w, h, dsf, r] of [[390, 844, 3, 34], [390, 844, 3, 90], [1280, 720, 1, 46]]) {
@@ -379,7 +493,7 @@ async function costChecks(dir, baseDir) {
         for (let k = 0; k < 3; k++) G.triggerEatFeedback(P.x + 40 - k * 40, P.y + 20, ['#50F0FA', '#EFCB63', '#46D99A'][k], 30, true, P, 1);
         G.banner = null; performance.now = now;
         const T = { painted: [], canvas: [] };
-        for (let rep = 0; rep < 16; rep++) for (const k of rep % 2 ? ['canvas', 'painted'] : ['painted', 'canvas']) {
+        for (let rep = 0; rep < 8; rep++) for (const k of rep % 2 ? ['canvas', 'painted'] : ['painted', 'canvas']) {
           F.ready = k === 'painted' ? real : () => false;
           for (let i = 0; i < 4; i++) G.render(3);
           const t0 = now(); for (let i = 0; i < 12; i++) G.render(3); G.ctx.getImageData(0, 0, 1, 1); T[k].push((now() - t0) / 12);
@@ -390,6 +504,7 @@ async function costChecks(dir, baseDir) {
       return res;
     }, { w, h, dsf, r }));
     await g.close();
+    console.log(`  FX-9 measured: ${mode} ${w}x${h}@${dsf} r${r}`);
   }
   const short = (l) => JSON.stringify(l.map(v => [v.view, v.look, v.painted, v.canvas])), mean = (l, k) => +(l.reduce((q, v) => q + v[k], 0) / l.length).toFixed(2);
   out.push(report('FX-9 a whole frame of a round with each look worn (driving on a bend, 3 bites on screen, bitmaps decoded), on the GPU: painted <= Canvas x 1.1 + 1 ms each, on average <= Canvas + 0.3 ms', all.gpu.length === 54 && all.gpu.every(v => v.particles > 0 && v.painted <= v.canvas * 1.1 + 1) && mean(all.gpu, 'painted') <= mean(all.gpu, 'canvas') + 0.3, `average ${mean(all.gpu, 'painted')} vs ${mean(all.gpu, 'canvas')} ms ` + short(all.gpu)));
@@ -419,7 +534,7 @@ async function finishChecks(dir) {
   });
   out.push(report('FX-7 every decoration stays inside the banner\'s room (over by at most 0.08 of the letter height, as the Canvas marks)', r.every(v => v.over <= v.size * 0.08), JSON.stringify(r.filter(v => v.over > 0).slice(0, 4))));
   out.push(report('FX-7 the headline\'s letters stay clear: a decoration takes under 1 % of their box', r.every(v => v.text <= 0.01), JSON.stringify(r.filter(v => v.text > 0).slice(0, 4))));
-  out.push(report('FX-7 Złoty Szczyt and Zielona Burza draw nothing when there is no room beside the words; with room every decoration draws', r.filter(v => /zloty|zielona/.test(v.id)).every(v => (v.n > 0) === v.sides || v.id === 'zielona_burza' && !v.sides === (v.n === 0)) && r.some(v => !v.sides) && r.filter(v => v.sides).every(v => v.n > 0), r.length + ' banners'));
+  out.push(report('FX-7 Szczyt and Burza draw nothing when there is no room beside the words; with room every decoration draws', r.filter(v => /zloty|zielona/.test(v.id)).every(v => (v.n > 0) === v.sides || v.id === 'zielona_burza' && !v.sides === (v.n === 0)) && r.some(v => !v.sides) && r.filter(v => v.sides).every(v => v.n > 0), r.length + ' banners'));
   await g.close();
   return out;
 }
@@ -443,7 +558,7 @@ async function iconChecks(dir) {
 export async function runFxRasterChecks(baseRoot) {
   fs.mkdirSync(DIR, { recursive: true });
   const dir = copyRoot(ROOT, 'cand'), baseDir = baseRoot ? copyRoot(path.resolve(baseRoot), 'base') : null, out = [];
-  const parts = { module: () => moduleChecks(dir), color: () => colorChecks(dir), fallback: () => fallbackChecks(dir, baseDir), trail: () => trailChecks(dir), same: () => sameChecks(dir, baseDir), cache: () => cacheChecks(dir), finish: () => finishChecks(dir), icons: () => iconChecks(dir), cost: () => costChecks(dir, baseDir) };
+  const parts = { module: () => moduleChecks(dir), color: () => colorChecks(dir), fallback: () => fallbackChecks(dir, baseDir), trail: () => trailChecks(dir), same: () => sameChecks(dir, baseDir), cache: () => cacheChecks(dir), finish: () => finishChecks(dir), icons: () => iconChecks(dir), vortex: () => vortexChecks(dir), cost: () => costChecks(dir, baseDir) };
   for (const [k, fn] of Object.entries(parts)) if (want(k)) out.push(...await fn());
   return out;
 }

@@ -326,7 +326,7 @@ async function behaviourChecks(url) {
     return o;
   });
   out.push(expectAll('Warsztat 005: a locked Finisz previewed names itself on the preview (not the equipped vortex); "NIE TERAZ" puts it back, nothing bought or equipped', {
-    name: is(ws.name, 'Złoty Szczyt'), label: matches(/FINISZ/, ws.label), back: is(ws.after, ws.skinName), owned: is(ws.owned, false), selected: is(ws.selected, 'classic')
+    name: is(ws.name, 'Szczyt'), label: matches(/FINISZ/, ws.label), back: is(ws.after, ws.skinName), owned: is(ws.owned, false), selected: is(ws.selected, 'classic')
   }, JSON.stringify(ws)));
 
   // F. Campaign 024 + 021.

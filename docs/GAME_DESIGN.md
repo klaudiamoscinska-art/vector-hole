@@ -656,8 +656,8 @@ przedstawia; numeracja misji (M01…M240) i zapisy bez zmian.
   przeciętnego gracza w 5., 7., 13., 27., 46. i 80. minucie). Cyjan zostaje za 100 — stać na niego od razu po
   otwarciu Warsztatu. Kupione wcześniej rzeczy i zebrane monety bez
   zmian. Pryzmaty: „Żar” 15 i
-  „Zawirowanie” 30 pryzmatów; v22: Efekty „Neonowa Róża” 20 i „Fioletowa
-  Szczelina” 35, Finisze „Złoty Szczyt” 25 i „Zielona Burza” 40 pryzmatów
+  „Zawirowanie” 30 pryzmatów; v22: Efekty „Neonowa Róża” 20 i
+  „Szczelina” 35, Finisze „Szczyt” 25 i „Burza” 40 pryzmatów
   (wcześniej w tych kategoriach nie było nic do kupienia). Dodatków na
   rundę Areny (Tarcza 45, Magnes 25, Turbo start 70) nie ma od PX02 D+.
 - **Karta nagrody → Warsztat (UX-FIX-A, `rewardToWarsztat()`):** nagroda z
@@ -677,16 +677,21 @@ przedstawia; numeracja misji (M01…M240) i zapisy bez zmian.
   szerokość ≤ 0,7 r, krycie ≤ 0,5 (obiekty i rywale widoczni). Warianty kształtem: Iskra — iskry, Żar — wstęga, Zawirowanie —
   dwie skręcone nitki, Impuls — strzałki-impulsy, Pryzmat — trzy linie w kolorach palety, Zorza Startu — miękka zorza. Dawny
   pulsujący pierścień wokół wiru usunięty. **Efekt pochłaniania** ma kształt (`shape`): Pikselowy Wybuch — kwadratowe piksele,
-  Neonowa Róża — płatki, Fioletowa Szczelina — szczelina, Pryzmat — trójkąty w czterech kolorach (odróżnia się od Klasycznego);
+  Neonowa Róża — płatki, Szczelina — szczelina, Pryzmat — trójkąty w czterech kolorach (odróżnia się od Klasycznego);
   mały kęs ma tyle cząstek co Klasyczny (6), startujących z brzegu wiru (przy środku znikały od razu), większy kęs dodaje krótki
   wybuch 4–6 kształtów. Hitbox, czas jedzenia, punkty i hit-stop bez zmian. **Finisz** dekoruje baner „WIELKI FINISZ!” (ten sam
-  moment — 12 s do końca — ta sama długość 1,6 s, priorytet 3): Fala — fala pod napisem, Złoty Szczyt — szczyty po bokach,
-  Zielona Burza — migające błyskawice, Pryzmat — pasy i trójkąty w kolorach palety (kolor `#ff00ea` spoza palety → `#FF54AD`).
+  moment — 12 s do końca — ta sama długość 1,6 s, priorytet 3): Fala — fala pod napisem, Szczyt — szczyty po bokach,
+  Burza — migające błyskawice, Pryzmat — pasy i trójkąty w kolorach palety (kolor `#ff00ea` spoza palety → `#FF54AD`).
   Bez zaciemnienia planszy. Ograniczenie ruchu: animacje dekoracji i podglądów stoją.
   **Malowane efekty (GG-FX-RASTER-01):** wszystkie smugi, efekty pochłaniania i ozdoby Finiszu są malowane z bitmap (te same
-  pomysły i kolory). Pas Żaru, Zawirowania, Pryzmatu i Zorzy wygina się gładko wzdłuż śladu, najwyżej 0,8 r; jego światło jest
+  pomysły). Pas Żaru, Zawirowania, Pryzmatu i Zorzy wygina się gładko wzdłuż śladu, najwyżej 0,8 r; jego światło jest
   dodawane (ok. połowa), więc obiekty pod nim widać; sam rusza się tylko Zawirowanie. Iskra i Impuls to stemple wzdłuż śladu.
   Klasyczny: jasna bitmapa w kolorze zjedzonego obiektu (także kęsy rywali). Pryzmat: jeden trójkąt z czterema kolorami.
+  **Kolor jak wir (decyzja właścicielki 2026-12-03):** smuga, efekt pochłaniania, ozdoba i napis Finiszu biorą kolor założonego
+  wiru (w Warsztacie: wiru na podglądzie, także nieposiadanego; ikony i miniatury też) — kolor ze `SKINS`; Biała Plazma: biel z
+  lekkim błękitem `#E4F1FF`; Horyzont: `#37DCEB` (najbliższy w palecie do zmierzonej obręczy `#27D2E0`); Wir Pryzmat: cztery
+  `PRISM_COLORS` na stałe rozdzielone między części efektu (napis Finiszu: pierwszy z nich). Bez zmian koloru: Smuga / Efekt /
+  Finisz „Pryzmat”, Efekt Klasyczny (kolor obiektu), Finisz Klasyczny (fioletowy baner), efekty rywali. Dotyczy też zapasu Canvas.
   Gdy obrazy się jeszcze nie wczytały albo się nie wczytają, dany przedmiot jest rysowany jak dotąd. Bez przewagi w rundzie.
   **Warsztat:** karta podglądu pokazuje kategorię otwartej zakładki (nazwa, „SMUGA / EFEKT POCHŁANIANIA / FINISZ · BEZ BONUSU W
   RUNDZIE”, jedno zdanie, co robi i kiedy widać): Wir — jak dotąd; Smuga — wir jedzie ósemką z prawdziwym śladem (te same
