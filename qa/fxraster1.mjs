@@ -17,7 +17,8 @@
 //         Warsztat icons follow the vortex on show (not owned too) and go back, nothing saved
 //  - FX-9 cost: a whole frame of a round with each look worn, its bitmaps decoded, against the same frame on Canvas, rasterized on the GPU
 //         (full Chromium, as perf1 --gpu); the software rasterizer's numbers are printed too (no gate); the load time (--base)
-//  - FX-11 Warsztat on phones, PL and EN: no Smuga / Efekt / Finisz description is cut, full and pinned card, worn and only looked at
+//  - FX-11 Warsztat on phones (upright and on the side) and 836x470, PL and EN: no Smuga / Efekt / Finisz description is cut, full and
+//         pinned card, worn and only looked at
 //  - FX-8 Warsztat: painted icons on both tabs, the Finisz Klasyczny one unchanged, no outside request, no errors
 // Usage: node qa/fxraster1.mjs [--base=DIR] [--only=module,color,fallback,trail,same,cache,finish,icons,vortex,text,cost]
 import fs from 'node:fs';
@@ -39,7 +40,7 @@ function copyRoot(root, name) {
   fs.mkdirSync(dir, { recursive: true });
   for (const f of ['index.html', 'style.css', ...[...src.matchAll(/^import .* from '\.\/([\w-]+\.js)';/gm)].map(m => m[1])]) fs.copyFileSync(path.join(root, f), path.join(dir, f));
   const raster = /^const FX_RASTER = /m.test(src);
-  fs.writeFileSync(path.join(dir, 'game.js'), src + `\nconst __fx = { Particle, drawAuraTrail, drawEffectShape, drawFinishDeco, AURAS, EAT_EFFECTS, OVERDRIVE_SKINS, AURA_TRAIL, PRISM_COLORS, ${raster ? 'FX_RASTER, FX_RASTER_META, FX_RASTER_DATA, FX_STAMPS_MAX, FX_BANDS_MAX, FX_TRAIL_PICS, fxTrailLength, skinFxColor, fxItemColor, fxOne, SKINS, FX_TINTS_MAX, FX_OWN, FX_HORIZON, FX_WHITE,' : ''} };\nexport { __fx };\n`);
+  fs.writeFileSync(path.join(dir, 'game.js'), src + `\nconst __fx = { Hole, Particle, drawAuraTrail, drawEffectShape, drawFinishDeco, AURAS, EAT_EFFECTS, OVERDRIVE_SKINS, AURA_TRAIL, PRISM_COLORS, ${raster ? 'FX_RASTER, FX_RASTER_META, FX_RASTER_DATA, FX_STAMPS_MAX, FX_BANDS_MAX, FX_TRAIL_PICS, fxTrailLength, skinFxColor, fxItemColor, fxOne, SKINS, FX_TINTS_MAX, FX_OWN, FX_HORIZON, FX_WHITE,' : ''} };\nexport { __fx };\n`);
   return dir;
 }
 
@@ -56,7 +57,7 @@ const HELPERS = async () => {
   // the points (oldest first) of a path s -> [x, y], driven at `speed` r a second
   window.fxPts = (path, R, len = 4.2, speed = 3.4) => {
     const life = fx.AURA_TRAIL.life(R), end = R * len, pts = [];
-    for (let k = 13; k >= 1; k--) { const d = k * R * 0.3, a = d / (R * speed) / life; if (a < 1 && d <= end) { const q = path(end - d); pts.push({ x: q[0], y: q[1], a }); } }
+    for (let k = 13; k >= 1; k--) { const d = k * R * 0.3, a = d / (R * speed) / life; if (a < 1 && d <= end) { const q = path(end - d); pts.push({ x: q[0], y: q[1], a, id: 13 - k }); } }
     const q = path(end); pts.push({ x: q[0], y: q[1], a: 0 });
     return pts;
   };
@@ -405,14 +406,51 @@ async function vortexChecks(dir) {
       document.createElement = (t, ...a) => { if (t === 'canvas') made++; return el(t, ...a); };
       frame('gold'); frame('gold'); frame('gold');
       document.createElement = el; if (Off) window.OffscreenCanvas = Off; protos.forEach((p, i) => { p.getImageData = old[i]; });
-      let flicker = 0; for (const [, it, fn] of items) { const col = fx.fxItemColor(it, 'pryzmat'); if (draw(c => fn(c, col)).join() !== draw(c => fn(c, col)).join()) flicker++; }
+      // a drive, step by step (Wir Pryzmat): what each of the trail's own points looks like never changes while the point lives
+      const drive = {};
+      for (const it of fx.AURAS.filter(a => a.trail === 'sparks' || a.trail === 'pulse')) for (const lite of [false, true]) {
+        if (mode === 'painted' && it.trail === 'pulse') continue;   // the painted chevrons move with the vortex (checked below)
+        const h = new fx.Hole('', 0, 0, true), col = fx.fxItemColor(it, 'pryzmat'), seen = new Map(), c = fxCanvas(60, 60), st = F.stamp; let changes = 0, marks = 0, last = null;
+        h.radius = 60;
+        for (let f = 0; f < 150; f++) {
+          const t = 10 + f / 60; h.x = f * 4; h.y = Math.sin(f / 20) * 120;
+          const pts = h.sampleTrail(t).map(q => ({ ...q })), drawn = [];
+          if (mode === 'painted') {
+            F.stamp = (n, d, k) => { last = n + '|' + k; return st.call(F, n, d, k); };
+            c.drawImage = () => { drawn.push(last); };
+            fx.drawAuraTrail(c, pts, 60, it, t, lite, col);
+            F.stamp = st; delete c.drawImage;
+          } else {
+            const rec = () => { drawn.push([c.globalAlpha, it.trail === 'sparks' ? c.fillStyle : c.strokeStyle]); };
+            c.fill = rec; c.stroke = rec;
+            fx.drawAuraTrail(c, pts, 60, it, t, lite, col);
+            delete c.fill; delete c.stroke;
+          }
+          marks += drawn.length;
+          // Canvas: a mark belongs to the point with its age (the mark's opacity)
+          if (mode === 'canvas') for (const [alpha, look] of drawn) {
+            let id = null, best = 1e9;
+            for (const p of pts) { const far = Math.abs(0.55 * (1 - p.a) - alpha); if (p.id != null && far < best) { best = far; id = p.id; } }
+            if (seen.has(id) && seen.get(id) !== look) changes++;
+            seen.set(id, look);
+          }
+          // painted: one mark per point, in the points' order -- each point's picture and color
+          if (mode === 'painted') {
+            const live = pts.slice(0, -1).filter(p => !lite || !(p.id & 1));
+            if (live.length !== drawn.length) changes += 1000;
+            live.forEach((p, i) => { const k = 'p' + p.id, v = drawn[i]; if (seen.has(k) && seen.get(k) !== v) changes++; seen.set(k, v); });
+          }
+        }
+        drive[it.trail + (lite ? '/gfx0' : '')] = { changes, marks, points: seen.size };
+      }
+      const flicker = Object.values(drive).filter(v => v.changes || v.marks < 200).length;
       const mb = [...F.tints.values(), ...F.stamps.values(), ...F.bands.values()].reduce((s, q) => s + q.width * q.height * 4, 0) / 1048576;
-      return { mode, st: Object.values(st).every(v => v === (mode === 'canvas' ? 'failed' : 'ready')), res, own, colors: Object.fromEntries(fx.SKINS.map(k => [k.id, String(fx.skinFxColor(k.id))])), wanted, first, max: [fx.FX_TINTS_MAX, fx.FX_STAMPS_MAX, fx.FX_BANDS_MAX], reads, made, flicker, mb: +mb.toFixed(1), errors: 0 };
+      return { mode, st: Object.values(st).every(v => v === (mode === 'canvas' ? 'failed' : 'ready')), res, own, drive, colors: Object.fromEntries(fx.SKINS.map(k => [k.id, String(fx.skinFxColor(k.id))])), wanted, first, max: [fx.FX_TINTS_MAX, fx.FX_STAMPS_MAX, fx.FX_BANDS_MAX], reads, made, flicker, mb: +mb.toFixed(1), errors: 0 };
     }, mode);
     const bad = r.res.filter(v => v.skin === 'white' ? !(v.mean && Math.max(...v.mean) - Math.min(...v.mean) <= 42 && v.mean[2] >= v.mean[0]) : !(v.n > 30 && v.ok >= (v.skin === 'pryzmat' ? 0.75 : 0.85) && v.hit >= (v.skin === 'pryzmat' ? 4 : 1)));
     out.push(report(`FX-10 ${mode}: every vortex gives its color to every trail, Efekt and Finisz decoration (>= 85 % of the colored pixels within 20 deg of its hue; Biała Plazma: nearly gray, bluish; Wir Pryzmat: all its four colors, 75 % with the blends between them)`, r.st && r.res.length === 10 * 11 && !bad.length, `${r.res.length} combinations ` + JSON.stringify(bad.slice(0, 8))));
     out.push(report(`FX-10 ${mode}: the Pryzmat items and Efekt Klasyczny look the same with every vortex`, Object.keys(r.own).length === 4 && Object.values(r.own).every(Boolean), JSON.stringify(r.own)));
-    out.push(report(`FX-10 ${mode}: a vortex' picture never flickers; three more frames with one vortex make no canvas and read nothing back`, !r.flicker && !r.reads && !r.made, JSON.stringify([r.flicker, r.reads, r.made])));
+    out.push(report(`FX-10 ${mode}: on a drive of 150 frames with Wir Pryzmat no spark and no chevron changes its picture or color while its point lives; three more frames with one vortex make no canvas and read nothing back`, !r.flicker && !r.reads && !r.made, JSON.stringify([r.drive, r.reads, r.made])));
     if (mode === 'painted') {
       out.push(report('FX-10 the colors: SKINS\', Horyzont and Biała Plazma in the palette\'s family, Wir Pryzmat the four PRISM_COLORS', JSON.stringify(r.colors) === JSON.stringify(Object.fromEntries(Object.keys(r.colors).map(k => [k, r.wanted[k]]))), JSON.stringify(r.colors)));
       out.push(report('FX-10 after all ten vortices the repainted pictures, stamps and strips are inside their limits (under 16 MB together)', r.first.tints > 10 && r.first.tints <= r.max[0] && r.first.stamps <= r.max[1] && r.first.bands <= r.max[2] && r.mb < 16, JSON.stringify([r.first, r.max, r.mb])));
@@ -464,6 +502,31 @@ async function vortexChecks(dir) {
     const changed = Object.keys(before).filter(k => before[k].join() !== during[k].join());
     return { n: Object.keys(before).length, focus, changed, gold: changed.map(k => during[k][0]), back: JSON.stringify(after) === JSON.stringify(before), same };
   });
+  // Smuga Iskra in Warsztat, frame after frame: preview and thumbnail
+  const pv = await w.page.evaluate(() => {
+    const G = window.game, F = fx.FX_RASTER, st = F.stamp, res = {};
+    fxStop(); document.getElementById('tabAuras').click();
+    for (const skin of ['cyan', 'pryzmat']) for (const item of ['spark', 'impuls']) {
+      const was = { ...G.pendingLoadout }; G.pendingLoadout.skin = skin; G.pendingLoadout.aura = item;
+      const proto = CanvasRenderingContext2D.prototype, real = proto.drawImage; let frames = {}, last = null, f = 0;
+      F.stamp = (n, d, k) => { const im = st.call(F, n, d, k); last = { im, look: n + '|' + k }; return im; };
+      proto.drawImage = function (im, ...a) { if (last && im === last.im) { const id = this.canvas.id || 'thumb ' + this.canvas.dataset.aura; if (id === 'warsztatPreviewCanvas' || id === 'thumb ' + item) { const m = this.getTransform(); ((frames[id] = frames[id] || [])[f] = frames[id][f] || []).push([m.e, m.f, last.look]); } last = null; } return real.call(this, im, ...a); };
+      for (f = 0; f < 120; f++) G.renderWarsztatCanvases(50 + f / 60);
+      proto.drawImage = real; F.stamp = st; Object.assign(G.pendingLoadout, was);
+      for (const id of Object.keys(frames)) {
+        const list = frames[id], size = document.querySelector(id === 'warsztatPreviewCanvas' ? '#warsztatPreviewCanvas' : `#shopScreen canvas[data-aura="${item}"]`).width; let odd = 0, jump = 0, marks = 0;
+        for (let i = 1; i < list.length; i++) {
+          const a = list[i - 1] || [], b = list[i] || []; marks += b.length;
+          // the same marks, or one older gone and one new: the looks line up
+          const line = [0, 1].map(s => { let bad = Math.abs(b.length - a.length) > 1 ? 9 : 0, far = 0; for (let j = 0; j + s < a.length && j < b.length; j++) { if (a[j + s][2] !== b[j][2]) bad++; far = Math.max(far, Math.hypot(a[j + s][0] - b[j][0], a[j + s][1] - b[j][1])); } return [bad, far]; }).sort((x, y) => x[0] - y[0] || x[1] - y[1])[0];
+          if (line[0]) odd++; jump = Math.max(jump, line[1] / size);
+        }
+        res[[skin, item, id].join(' ')] = { odd, jump: +jump.toFixed(3), marks };
+      }
+    }
+    return res;
+  });
+  out.push(report('FX-10 Warsztat: in 120 frames of the preview and of the thumbnail no spark or chevron changes its picture or color, none of the sparks jumps (Cyjan, Wir Pryzmat)', Object.keys(pv).length === 8 && Object.entries(pv).every(([k, v]) => v.marks > 100 && v.odd === 0 && (k.includes(' impuls ') || v.jump < 0.03)), JSON.stringify(pv)));
   out.push(report('FX-10 Warsztat: looking at a vortex not owned repaints the 3 Efekt and 3 Finisz icons that follow it, the others stay; going back restores them; nothing is saved', ws.focus && ws.n === 10 && ws.changed.length === 6 && !ws.changed.some(k => /classic|pryzmat/.test(k)) && ws.gold.every(c => c === 'rgb(239, 203, 99)') && ws.back && ws.same, JSON.stringify(ws)));
   out.push(report('FX-10 no runtime errors, no outside request', !w.errors.length && !w.external.length, w.errors.slice(0, 2).join(' | ')));
   await w.close();
@@ -559,7 +622,7 @@ async function iconChecks(dir) {
 async function textChecks(dir) {
   const out = [];
   const { server, url } = await serve({ root: dir });
-  for (const [w, h] of [[360, 640], [375, 667], [390, 844]]) for (const locale of ['pl-PL', 'en-US']) {
+  for (const [w, h] of [[320, 568], [360, 640], [375, 667], [390, 844], [640, 360], [667, 375], [844, 390], [836, 470]]) for (const locale of ['pl-PL', 'en-US']) {
     const g = await openGame(url, { viewport: { width: w, height: h }, mobile: true, deviceScaleFactor: 1, locale }), p = g.page;
     const s = await veteranSave(p, { runsPlayed: 6 });
     await p.evaluate((x) => localStorage.setItem('vectorHoleSave_v1', JSON.stringify(x)), s);
@@ -577,7 +640,7 @@ async function textChecks(dir) {
           G.pendingLoadout[cat] = item.id;
           G.warsztatFocus = look ? { cat, item, noun: '', worn } : null;
           G.updateWarsztatPreview();
-          for (const stuck of [false, true]) {
+          for (const stuck of document.body.classList.contains('compact') ? [false] : [false, true]) {
             card.classList.toggle('stuck', stuck);
             await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
             n++;
@@ -591,7 +654,7 @@ async function textChecks(dir) {
       }
       return { n, cut };
     });
-    out.push(report(`FX-11 Warsztat ${w}x${h} ${locale.slice(0, 2).toUpperCase()}: no description is cut (17 items, worn and looked at, full and pinned card)`, r.n === 68 && !r.cut.length, `${r.n} states ` + JSON.stringify(r.cut)));
+    out.push(report(`FX-11 Warsztat ${w}x${h} ${locale.slice(0, 2).toUpperCase()}: no description is cut (17 items, worn and looked at, full and pinned card)`, r.n === (w > h ? 34 : 68) && !r.cut.length, `${r.n} states ` + JSON.stringify(r.cut)));
     await g.browser.close();
   }
   server.close();

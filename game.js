@@ -4812,7 +4812,7 @@ const AURA_TRAIL = { gap: 0.3, step: 0.12, maxPts: 14, jump: 3, life: (r) => 0.9
    whole by the Canvas code below -- until its pictures are decoded, and for good when one fails. Decoded on demand, each once; the
    worn looks are asked for at the game's start and when a round starts. Everything costly is made once and kept (stamps of three sizes, Klasyczny's in the
    eaten object's color, a trail cut into slices -- all in lists with a limit): a frame only stamps, without filter, shadowBlur or a
-   read-back. Looks only: points, lives, speeds, counts and random numbers are the Canvas code's. */
+   read-back (repainting reads a picture's pixels once per color). Looks only: points, lives, speeds, counts and random numbers are the Canvas code's. */
 const FX_TRAIL_PICS = { ribbon: ['trailEmber'], helix: ['trailVortex'], prism: ['trailPrism'], glow: ['trailGlow'], sparks: ['spark0', 'spark1', 'spark2'], pulse: ['pulse'] };
 const FX_SHAPE_PICS = { classic: ['classic'], pixel: ['pixel'], petal: ['petal'], rift: ['rift'], prism: ['prism'] };
 const FX_DECO_PICS = { wave: ['wave'], peak: ['peak'], storm: ['storm'], prism: ['bar0', 'bar1', 'bar2', 'bar3', 'crystalCyan', 'crystalGold'] };
@@ -5003,6 +5003,10 @@ function sampleFxPath(pts, head, step, max) {
   return P;
 }
 
+/** A trail point's own number (sampleTrail() / loopTrail(); without one: from its place) -- what a point looks like never depends on
+ *  its current index, which moves with every new point. */
+const trailPointId = (p) => (p.id != null ? p.id : Math.floor(fxHash(Math.round(p.x), Math.round(p.y) % 97) * 997));
+
 /** drawAuraTrail() from the bitmaps. */
 function drawAuraTrailRaster(ctx, pts, r, kind, time, lite, color) {
   const still = prefersReducedMotion(), names = FX_TRAIL_PICS[kind];
@@ -5015,13 +5019,15 @@ function drawAuraTrailRaster(ctx, pts, r, kind, time, lite, color) {
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   if (kind === 'sparks') {
-    // one spark per point; which one and how far aside comes from the point's own place, so it stays put
-    for (let i = 0; i < pts.length - 1; i += lite ? 2 : 1) {
-      const p = pts[i], q = pts[i + 1], fade = 1 - p.a;
-      const d = Math.hypot(q.x - p.x, q.y - p.y) || 1, dx = (q.x - p.x) / d, dy = (q.y - p.y) / d;
-      const h = fxHash(Math.round(p.x), Math.round(p.y) % 97), v = Math.floor(h * 2.99), side = ((h * 53) % 1 - 0.5) * r * 0.9 * (0.35 + 0.65 * fade);
+    // one spark per point; which one, how far aside and its color come from the point's own number, so it stays put
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p = pts[i], q = pts[i + 1], fade = 1 - p.a, id = trailPointId(p);
+      if (lite && id & 1) continue;
+      const near = i > 0 && Math.hypot(q.x - p.x, q.y - p.y) < r * 0.05, f = near ? pts[i - 1] : p;   // a point just dropped lies on the vortex' own
+      const d = Math.hypot(q.x - f.x, q.y - f.y) || 1, dx = (q.x - f.x) / d, dy = (q.y - f.y) / d;
+      const h = fxHash(id % 8191, 7), v = Math.floor(h * 2.99), side = ((h * 53) % 1 - 0.5) * r * 0.9 * (0.35 + 0.65 * fade);
       const name = names[v], meta = FX_RASTER_META[name], half = Math.max(5, r * (v === 1 ? 0.28 : 0.25) * (0.4 + 0.6 * fade)), long = Math.max(meta.w, meta.h);
-      const im = FX_RASTER.stamp(name, half * 2 * dev, fxOne(color, Math.floor(h * 997)));
+      const im = FX_RASTER.stamp(name, half * 2 * dev, fxOne(color, id));
       ctx.globalAlpha = 0.5 * Math.min(1, fade * 1.6);
       put(im, 0, im.width, im.height, p.x - dy * side, p.y + dx * side, v === 2 ? dx : 1, v === 2 ? dy : 0, half * meta.w / long, half * meta.h / long, meta.tall);
     }
@@ -5103,7 +5109,7 @@ function drawAuraTrail(ctx, pts, r, aura, time, lite, color = aura && aura.color
       ctx.fillStyle = col;
       for (let i = 0; i < n - 1; i += lite ? 2 : 1) {
         const [dx, dy] = dir(i), w = half(i), s = (i * 7.3) % 1 - 0.5;
-        if (Array.isArray(color)) ctx.fillStyle = fxOne(color, n - i);
+        if (Array.isArray(color)) ctx.fillStyle = fxOne(color, trailPointId(pts[i]));
         ctx.globalAlpha = 0.55 * (1 - pts[i].a);
         ctx.beginPath(); ctx.arc(pts[i].x - dy * w * s, pts[i].y + dx * w * s, Math.max(1.2, r * 0.09 * (1 - pts[i].a)), 0, Math.PI * 2); ctx.fill();
       }
@@ -5122,7 +5128,7 @@ function drawAuraTrail(ctx, pts, r, aura, time, lite, color = aura && aura.color
       for (let i = 1; i < n - 1; i += 2) {
         const [dx, dy] = dir(i), w = half(i);
         ctx.globalAlpha = 0.55 * (1 - pts[i].a);
-        if (Array.isArray(color)) ctx.strokeStyle = fxOne(color, (n - i) >> 1);
+        if (Array.isArray(color)) ctx.strokeStyle = fxOne(color, trailPointId(pts[i]) >> 1);
         ctx.beginPath();
         ctx.moveTo(pts[i].x - dy * w - dx * w * 0.6, pts[i].y + dx * w - dy * w * 0.6);
         ctx.lineTo(pts[i].x, pts[i].y);
@@ -13268,13 +13274,13 @@ class Hole {
     const moved = last ? Math.hypot(this.x - last.x, this.y - last.y) : 0;
     if (last && (time < last.t || moved > Math.max(120, this.radius * T.jump))) buf.length = 0;
     if (!buf.length || moved >= this.radius * T.gap || (moved > 2 && time - buf[buf.length - 1].t >= T.step)) {
-      buf.push({ x: this.x, y: this.y, t: time });
+      buf.push({ x: this.x, y: this.y, t: time, id: (this.trailId = (this.trailId || 0) + 1) });
       if (buf.length > T.maxPts) buf.shift();
     }
     while (buf.length && time - buf[0].t > life) buf.shift();
     const out = this.trailOut || (this.trailOut = []);
     out.length = 0;
-    for (const q of buf) out.push({ x: q.x, y: q.y, a: clamp((time - q.t) / life, 0, 1) });
+    for (const q of buf) out.push({ x: q.x, y: q.y, a: clamp((time - q.t) / life, 0, 1), id: q.id });
     out.push({ x: this.x, y: this.y, a: 0 });
     return out;
   }
@@ -15667,17 +15673,20 @@ class Game {
     const pv = document.getElementById('warsztatPreviewCanvas');
     // a figure-eight at about a vortex's real speed (~3 radii a second)
     const loopPos = (tt, R) => ({ x: Math.sin(tt * 3.6) * R * 1.6, y: Math.sin(tt * 7.2) * R * 0.5 });
+    // the vortex there, and the trail the round would have drawn on this loop: points dropped every 42 ms that stay where they are
+    const loopTrail = (hole, tt, R, size) => {
+      const at = loopPos(tt, size), step = 0.042, m = Math.floor(tt / step), pts = [];
+      hole.x = at.x; hole.y = at.y;
+      for (let id = m - AURA_TRAIL.maxPts + 1; id <= m; id++) { const q = loopPos(id * step, size); pts.push({ x: q.x, y: q.y, a: clamp((tt - id * step) / AURA_TRAIL.life(R), 0, 1), id }); }
+      pts.push({ x: at.x, y: at.y, a: 0 });
+      return pts;
+    };
     if (cat === 'aura') {
       const tt = still ? 0.6 : time;
       this.drawHoleThumb(pv, p.skin, p.aura, time, (ctx, R) => { if (fxAge < 1.2) this.drawEquipBurst(ctx, R, fxAge, fx); },
         (ctx, w, h) => this.drawWarsztatStage(ctx, w, h, glowColor, time), 0.5,
         (hole, R) => {
-          const at = loopPos(tt, R); hole.x = at.x; hole.y = at.y;
-          // the trail the round would have drawn on this loop (same life / step)
-          const pts = [];
-          for (let k = AURA_TRAIL.maxPts; k >= 1; k--) { const q = loopPos(tt - k * 0.042, R); pts.push({ x: q.x, y: q.y, a: clamp(k * 0.042 / AURA_TRAIL.life(R), 0, 1) }); }
-          pts.push({ x: at.x, y: at.y, a: 0 });
-          hole.trailPoints = pts;
+          hole.trailPoints = loopTrail(hole, tt, R, R);
         });
     } else if (cat === 'effect') {
       this.drawHoleThumb(pv, p.skin, 'none', time, (ctx, R, hole) => { this.drawPreviewEatFx(ctx, R, time, effect, hole, still); if (fxAge < 1.2) this.drawEquipBurst(ctx, R, fxAge, fx); },
@@ -15695,11 +15704,7 @@ class Game {
       const aura = cv.dataset.aura && cv.dataset.aura !== 'none' ? cv.dataset.aura : null;
       // a Smuga thumbnail drives a small loop so its trail shows
       this.drawHoleThumb(cv, cv.dataset.skin || p.skin, cv.dataset.aura || 'none', time, null, null, aura ? 0.62 : 1, aura ? (hole, R) => {
-        const tt = still ? 0.6 : time, at = loopPos(tt, R * 0.8); hole.x = at.x; hole.y = at.y;
-        const pts = [];
-        for (let k = AURA_TRAIL.maxPts; k >= 1; k--) { const q = loopPos(tt - k * 0.042, R * 0.8); pts.push({ x: q.x, y: q.y, a: clamp(k * 0.042 / AURA_TRAIL.life(R), 0, 1) }); }
-        pts.push({ x: at.x, y: at.y, a: 0 });
-        hole.trailPoints = pts;
+        hole.trailPoints = loopTrail(hole, still ? 0.6 : time, R, R * 0.8);
       } : null);
     });
   }

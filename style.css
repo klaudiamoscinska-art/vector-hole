@@ -5458,6 +5458,15 @@ body:not(.wide):not(.compact) #shopScreen .warsztat-preview.stuck .warsztat-prev
   body:not(.wide):not(.compact) #shopScreen .warsztat-look strong { font-size: 11px; }
   body:not(.wide):not(.compact) #shopScreen .warsztat-preview-labels { gap: 1px; }
 }
+/* Landscape frames: three lines in the narrower text face instead of one; the box and the preview keep their height. */
+body.compact #shopScreen .warsztat-preview-labels { gap: 2px; }
+body.compact #shopScreen .warsztat-look strong { font-family: var(--font-ui); font-size: 11px; line-height: 1.1; -webkit-line-clamp: 3; }
+body.compact #shopScreen .warsztat-preview-loadout { font-size: 10.5px; line-height: 1.25; min-height: 0; }
+@media (max-height: 430px) {
+  body.compact #shopScreen .warsztat-preview-labels { gap: 1px; }
+  body.compact #shopScreen .warsztat-look strong { font-size: 10px; }
+  body.compact #shopScreen .warsztat-preview-loadout { font-size: 9.5px; line-height: 1.2; }
+}
 /* Desktop: a lower stage, so the four category tabs stay in view under the taller label column. */
 body.wide:not(.compact) #shopScreen .warsztat-preview-stage { height: 186px; }
 body.compact #shopScreen .skin-card .u2-src { font-size: 9px; }
