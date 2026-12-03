@@ -674,7 +674,7 @@ przedstawia; numeracja misji (M01…M240) i zapisy bez zmian.
   **Smuga** to prawdziwy ślad za wirem w ruchu (`drawAuraTrail()`, `Hole.sampleTrail()`): punkt co 0,3 r drogi, najwyżej 14
   (ok. 4 r śladu), każdy znika po `0,9 + r/300` s — zatrzymany wir gubi ślad w ok. sekundę; skok (odrodzenie, teleport)
   zaczyna ślad od nowa, bez linii przez mapę; tylko pamięć, nic w zapisie. Rysowany nad studnią grawitacyjną, pod wirem,
-  szerokość ≤ 0,7 r, krycie ≤ 0,5 (obiekty i rywale widoczni). Warianty kształtem: Iskra — iskry, Żar — wstęga, Zawirowanie —
+  szerokość ≤ 0,8 r, krycie ≤ 0,5 (obiekty i rywale widoczni). Warianty kształtem: Iskra — iskry, Żar — wstęga, Zawirowanie —
   dwie skręcone nitki, Impuls — strzałki-impulsy, Pryzmat — trzy linie w kolorach palety, Zorza Startu — miękka zorza. Dawny
   pulsujący pierścień wokół wiru usunięty. **Efekt pochłaniania** ma kształt (`shape`): Pikselowy Wybuch — kwadratowe piksele,
   Neonowa Róża — płatki, Szczelina — szczelina, Pryzmat — trójkąty w czterech kolorach (odróżnia się od Klasycznego);
@@ -692,6 +692,11 @@ przedstawia; numeracja misji (M01…M240) i zapisy bez zmian.
   lekkim błękitem `#E4F1FF`; Horyzont: `#37DCEB` (najbliższy w palecie do zmierzonej obręczy `#27D2E0`); Wir Pryzmat: cztery
   `PRISM_COLORS` na stałe rozdzielone między części efektu (napis Finiszu: pierwszy z nich). Bez zmian koloru: Smuga / Efekt /
   Finisz „Pryzmat”, Efekt Klasyczny (kolor obiektu), Finisz Klasyczny (fioletowy baner), efekty rywali. Dotyczy też zapasu Canvas.
+  **Duży wir:** smuga jest widoczna co najmniej 1,3 r za obręczą przy każdym promieniu (duży wir zakrywa w czasie życia punktu mniej
+  niż własny promień, więc sam rysunek śladu jest rozciągnięty; punkty i ich życie bez zmian). Własny kęs: cząstki rysowane są nad
+  wirem (wcześniej pod nim, więc ich nie było widać), rosną na ekranie z wirem, mają ciemny obrys i jaśniejszy środek, a kształt
+  założonego Efektu pokazuje się przez 0,72 s przy obręczy (4–7 znaków po 12–26 px, najwyżej 3 kęsy naraz). To samo w podglądzie
+  Warsztatu. Kęsy rywali, liczba, ruch i życie cząstek, punkty i hit-stop bez zmian.
   Gdy obrazy się jeszcze nie wczytały albo się nie wczytają, dany przedmiot jest rysowany jak dotąd. Bez przewagi w rundzie.
   **Warsztat:** karta podglądu pokazuje kategorię otwartej zakładki (nazwa, „SMUGA / EFEKT POCHŁANIANIA / FINISZ · BEZ BONUSU W
   RUNDZIE”, jedno zdanie, co robi i kiedy widać): Wir — jak dotąd; Smuga — wir jedzie ósemką z prawdziwym śladem (te same
