@@ -4,6 +4,12 @@ Zwięzła historia. Aktualny opis gry: `docs/GAME_DESIGN.md`.
 Starsze, szczegółowe plany wersji (v2–v12) zostały usunięte w v13 —
 są w historii gita (`git log -- docs/`).
 
+## GG-FX-RASTER-01 — malowane smugi, efekty pochłaniania i ozdoby Finiszu (lokalnie; tylko wygląd; zapis nadal v13; ceny, odblokowania, id, nazwy, opisy, liczba, prędkość, życie i losowość cząstek, punkty śladu oraz czas i napis banera bez zmian)
+- Grafika: generated in ChatGPT (2026-12-03) from the owner's prompt — pięć arkuszy RGBA 1536×1024 (SHA-256 w narzędziu). Płatek Neonowej Róży jest prowizoryczny: lepszy wystarczy dołożyć do arkuszy jako `platek.png` i uruchomić narzędzie.
+- `tools/build-fx-raster.mjs --sheets=DIR [--check]` (dev-only) → `fx-raster.js` (22 bitmapy WebP jako `data:`, ok. 167 KB, próg 300 KB): zeruje resztki pod progiem alfy, sprowadza barwy do palety z zachowaniem jasności, przycina i wygasza brzegi.
+- `game.js`: `FX_RASTER` — przedmiot jest w całości z bitmap albo w całości z Canvas (przed wczytaniem i po błędzie: dotychczasowy rysunek). Dekodowanie na żądanie; noszone przedmioty na starcie rundy. Smuga-pas jest pocięta na plasterki, które się wygładzają i dodają bez szwów wzdłuż śladu; Iskra i Impuls to stemple. Klasyczny bierze kolor zjedzonego obiektu z podręcznej listy stempli; Pryzmat ma jedną bitmapę z czterema kolorami. Ikony Efektów i Finiszów w Warsztacie z bitmap (Finisz Klasyczny bez zmian).
+- Testy: nowy `qa/fxraster1.mjs`; listy plików wydania w `qa/release.mjs` i `qa/crazygames-basic1.mjs`.
+
 ## GG-HOLE-RASTER-02 — siedem pozostałych malowanych wirów: Cyjan, Toksyczna Zieleń, Ultrafiolet, Neonowe Złoto, Biała Plazma, Aurora Finału, Pryzmat (lokalnie; tylko wygląd; zapis nadal v13; promień, zasięg, tempo, punkty, RNG, prędkości obrotu i limity pamięci sprite'ów bez zmian)
 - Grafika: wygenerowana w ChatGPT (2026-12-02) na podstawie promptu właścicielki — siedem arkuszy RGBA 1536×1536 (SHA-256 w narzędziu): dysk, serce, obręcz, korona.
 - `tools/build-hole-raster.mjs` → `hole-raster.js`: 39 bitmap (było 11), ok. 777 KB (próg 850 KB); 11 bitmap Horyzontu, Gorącego Różu i Kryształu bajtowo bez zmian (narzędzie odmawia zapisu, gdy się zmienią). Nowe kroki: serce wygaszone przed mlecznym pasem, czarny środek 0,31–0,32 R; cień obręczy na dysku; obręcze do koła z czystym brzegiem; korony z osobnych części co równy kąt (9 bąbli, 12 płomieni, 6 wyładowań, 6 pryzmatów ostrzem na zewnątrz), orbita Ultrafioletu wyśrodkowana.

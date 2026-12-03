@@ -683,10 +683,15 @@ przedstawia; numeracja misji (M01…M240) i zapisy bez zmian.
   moment — 12 s do końca — ta sama długość 1,6 s, priorytet 3): Fala — fala pod napisem, Złoty Szczyt — szczyty po bokach,
   Zielona Burza — migające błyskawice, Pryzmat — pasy i trójkąty w kolorach palety (kolor `#ff00ea` spoza palety → `#FF54AD`).
   Bez zaciemnienia planszy. Ograniczenie ruchu: animacje dekoracji i podglądów stoją.
+  **Malowane efekty (GG-FX-RASTER-01):** wszystkie smugi, efekty pochłaniania i ozdoby Finiszu są malowane z bitmap (te same
+  pomysły i kolory). Pas Żaru, Zawirowania, Pryzmatu i Zorzy wygina się gładko wzdłuż śladu, najwyżej 0,8 r; jego światło jest
+  dodawane (ok. połowa), więc obiekty pod nim widać; sam rusza się tylko Zawirowanie. Iskra i Impuls to stemple wzdłuż śladu.
+  Klasyczny: jasna bitmapa w kolorze zjedzonego obiektu (także kęsy rywali). Pryzmat: jeden trójkąt z czterema kolorami.
+  Gdy obrazy się jeszcze nie wczytały albo się nie wczytają, dany przedmiot jest rysowany jak dotąd. Bez przewagi w rundzie.
   **Warsztat:** karta podglądu pokazuje kategorię otwartej zakładki (nazwa, „SMUGA / EFEKT POCHŁANIANIA / FINISZ · BEZ BONUSU W
   RUNDZIE”, jedno zdanie, co robi i kiedy widać): Wir — jak dotąd; Smuga — wir jedzie ósemką z prawdziwym śladem (te same
   funkcje co w rundzie); Efekt — obiekt wpada do wiru co 1,6 s, co trzeci kęs duży, cząstki z kodu rundy (`Particle`); zmiana efektu (wybór, podgląd nieposiadanego, NIE TERAZ) od razu usuwa cząstki poprzedniego i pokazuje kęs nowego; Finisz —
-  baner w pętli z dekoracją (`drawFinishDeco()`). Miniatury: Smugi jeżdżą z śladem, Efekty i Finisze mają ikony kształtu.
+  baner w pętli z dekoracją (`drawFinishDeco()`). Miniatury: Smugi jeżdżą z śladem, Efekty i Finisze mają malowane ikony (zapas: ikony kształtu; Finisz Klasyczny bez zmian).
   Oglądanie niczego nie zapisuje; zasady podglądu (`warsztatFocus`, NIE TERAZ) bez zmian.
 - **Warsztat (v14):** dotknięcie posiadanego przedmiotu od razu go
   zakłada; przedmiot na sprzedaż pojawia się na podglądzie, a stałe miejsce

@@ -4939,9 +4939,9 @@ function drawAuraTrailRaster(ctx, pts, r, kind, time, lite) {
       const p = pts[i], q = pts[i + 1], fade = 1 - p.a;
       const d = Math.hypot(q.x - p.x, q.y - p.y) || 1, dx = (q.x - p.x) / d, dy = (q.y - p.y) / d;
       const h = fxHash(Math.round(p.x), Math.round(p.y) % 97), v = Math.floor(h * 2.99), side = ((h * 53) % 1 - 0.5) * r * 0.9 * (0.35 + 0.65 * fade);
-      const name = names[v], meta = FX_RASTER_META[name], half = Math.max(5, r * (v === 1 ? 0.36 : 0.3) * (0.35 + 0.65 * fade)), long = Math.max(meta.w, meta.h);
+      const name = names[v], meta = FX_RASTER_META[name], half = Math.max(5, r * (v === 1 ? 0.28 : 0.25) * (0.4 + 0.6 * fade)), long = Math.max(meta.w, meta.h);
       const im = FX_RASTER.stamp(name, half * 2 * dev);
-      ctx.globalAlpha = 0.55 * Math.min(1, fade * 1.6);
+      ctx.globalAlpha = 0.5 * Math.min(1, fade * 1.6);
       put(im, 0, im.width, im.height, p.x - dy * side, p.y + dx * side, v === 2 ? dx : 1, v === 2 ? dy : 0, half * meta.w / long, half * meta.h / long);
     }
   } else if (kind === 'pulse') {

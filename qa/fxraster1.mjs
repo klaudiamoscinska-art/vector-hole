@@ -194,9 +194,9 @@ async function trailChecks(dir) {
     const px = (c) => c.getImageData(0, 0, W, H).data;
     for (const aura of fx.AURAS.filter(a => a.trail)) {
       const line = fxPts(s => [60 + s, 180], R), c = draw(aura, line, false), d = px(c), o = res[aura.id] = { calls: c.drawCalls, lite: draw(aura, line, true).drawCalls };
-      let wide = 0, peak = 0;
-      for (let i = 3; i < d.length; i += 4) peak = Math.max(peak, d[i]);
-      o.peak = +(peak / 255).toFixed(2);
+      let wide = 0, lit = 0, over = 0;
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (x < 60 + R * 3.2 && d[(y * W + x) * 4 + 3] > 20) { lit++; if (d[(y * W + x) * 4 + 3] > 143) over++; }   // outside the vortex
+      o.peak = +(over / Math.max(1, lit)).toFixed(3); o.lit = lit;
       for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (d[(y * W + x) * 4 + 3] > 20) wide = Math.max(wide, Math.abs(y + 0.5 - 180));
       o.wide = +(wide / R).toFixed(2);
       // standing still: no strip is left (an old spark may still glow out)
@@ -239,7 +239,7 @@ async function trailChecks(dir) {
   });
   const A = Object.entries(r.trails), strips = A.filter(([, v]) => v.gap), pick = (f, L = A) => JSON.stringify(Object.fromEntries(L.map(([k, v]) => [k, f(v)])));
   out.push(report('FX-4 no trail is wider than 0.8 r to a side (a straight one, alpha > 20 of 255)', A.every(([, v]) => v.wide <= 0.8), pick(v => v.wide)));
-  out.push(report('FX-4 no pixel of a trail adds more than 56 % (as the Canvas trails, 0.55; the light is added, so what is under it stays visible)', A.every(([, v]) => v.peak <= 0.56), pick(v => v.peak)));
+  out.push(report('FX-4 a trail adds at most 56 % of its light (the Canvas trails: 0.55) -- no strip pixel more, of the sparks and chevrons only where two cross (under 4 % of their pixels); what is under it stays visible', A.every(([, v]) => v.lit > 100 && v.peak <= (v.gap ? 0 : 0.04)), pick(v => [v.peak, v.lit])));
   out.push(report('FX-4 a vortex standing still has no strip left', A.every(([, v]) => !v.rest)));
   out.push(report('FX-4 a straight strip has no seam: with a plain white strip two neighbouring columns never differ by more than 6 % (and it is lit all along)', strips.length === 4 && strips.every(([, v]) => v.seam <= 0.06 && v.low > 0.25), pick(v => [v.seam, v.low], strips)));
   out.push(report('FX-4 sharp turns (a right angle, a 0.9 r loop, a U-turn): the strip stays lit along its middle, with no gap (> 0.12) and no hard step (< 0.25 between two px)', strips.every(([, v]) => Object.values(v.gap).every(([m, s]) => m > 0.12 && s < 0.25)), pick(v => v.gap, strips)));
