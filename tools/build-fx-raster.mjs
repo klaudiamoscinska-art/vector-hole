@@ -1,12 +1,11 @@
 // GG-FX-RASTER-01: builds fx-raster.js (the bitmaps of the Smuga trails, the Efekt particles and the Finisz decorations, WebP as
-// data: URLs) from five RGBA sheets (1536 x 1024) generated in ChatGPT (2026-12-03) from the owner's prompt:
+// data: URLs) from six RGBA sheets (1536 x 1024, the petal 1254 x 1254) generated in ChatGPT (2026-12-03) from the owner's prompt:
 //   arkusz-1-smugi.png        four trail bands, the right end at the vortex; used: 2 Zawirowanie, 3 Pryzmat, 4 Zorza
 //   arkusz-1c-zar.png         the top band only: Żar
-//   arkusz-2-czastki.png      3 x 2 cells of 512: Klasyczny, Piksel, Płatek / Szczelina, Pryzmat, Impuls
+//   arkusz-2-czastki.png      3 x 2 cells of 512: Klasyczny, Piksel, (a petal not used) / Szczelina, Pryzmat, Impuls
 //   arkusz-3-iskry-ozdoby.png 3 x 2 cells: three sparks / Szczyt (left side; the right one is its mirror), Burza, the cyan crystal
 //   arkusz-4-finisz.png       Fala, the prism bar (four segments), the gold crystal
-//   platek.png                optional: a better petal. One picture with a transparent background, pointing right or left, any
-//                             size; when it is among the sheets it replaces the petal of arkusz-2 -- put the file in, run this again.
+//   platek.png                Płatek (its front to the right)
 // Dev-only (needs the Playwright install the qa/ suites use); not shipped.
 //   node tools/build-fx-raster.mjs --sheets=<dirs with the PNGs, comma separated> [--out=<dir for the work files>] [--check]
 // What it does (nothing is repainted: every step is a measure, a resample, an alpha clean-up, a crop or a color move):
@@ -35,7 +34,8 @@ const SHA = {
   'arkusz-1c-zar.png': 'a5b4568a68ffac9a829b2470c87cd49aafaac2caf6b0202f41ff1b94d4f51f46',
   'arkusz-2-czastki.png': 'bc7b20fcc7ce0e32ad93035e9560e1ddf1f2722dad8ae236dfd33f3384f4463c',
   'arkusz-3-iskry-ozdoby.png': 'af4c4ac193e2d1e272dc4a9cf5c3076b4c2403db8e940e6502a8b78ec7332e0c',
-  'arkusz-4-finisz.png': '04f3357216d2b5060945524a6227b1e2dec9e0369cc53781122972c5173e846e'
+  'arkusz-4-finisz.png': '04f3357216d2b5060945524a6227b1e2dec9e0369cc53781122972c5173e846e',
+  'platek.png': 'b583f0dd7d3c5b4feabdcc9365930f0636e16355e51835ebc41b413cff493da5'
 };
 const C = { cyan: '#50F0FA', pink: '#FF54AD', gold: '#EFCB63', violet: '#9875FF', green: '#46D99A', mint: '#7CFFCB' };
 const cell = (i, j) => [i * 512, j * 512, 512, 512];
@@ -47,7 +47,7 @@ const PICS = {
   trailGlow: { kind: 'band', sheet: 'arkusz-1-smugi.png', axis: 872, half: 124, x0: 300, x1: 1500, size: [576, 112], solid: 0.5, q: 0.82, to: [C.mint] },
   classic: { kind: 'shape', sheet: 'arkusz-2-czastki.png', box: cell(0, 0), solid: [96, 196, 452, 316], size: [128, 56], q: 0.9, gray: true },
   pixel: { kind: 'shape', sheet: 'arkusz-2-czastki.png', box: cell(1, 0), size: [128, 128], q: 0.88, to: [C.gold] },
-  petal: { kind: 'shape', sheet: 'arkusz-2-czastki.png', box: cell(2, 0), size: [128, 96], q: 0.88, to: [C.pink], own: 'platek.png' },
+  petal: { kind: 'shape', sheet: 'platek.png', box: [0, 0, 1254, 1254], size: [128, 96], q: 0.88, to: [C.pink] },
   rift: { kind: 'shape', sheet: 'arkusz-2-czastki.png', box: cell(0, 1), size: [128, 64], q: 0.88, to: [C.violet] },
   prism: { kind: 'shape', sheet: 'arkusz-2-czastki.png', box: cell(1, 1), size: [128, 128], q: 0.88, to: [C.cyan, C.pink, C.gold, C.violet] },
   pulse: { kind: 'shape', sheet: 'arkusz-2-czastki.png', box: cell(2, 1), size: [112, 112], q: 0.88, to: [C.green] },
@@ -164,8 +164,8 @@ await page.evaluate(() => {
     for (let y = by; y < Math.min(s.H, by + bh); y++) for (let x = bx; x < Math.min(s.W, bx + bw); x++) if (s.p[(y * s.W + x) * 4 + 3] > 0.55) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
     return [x0, y0, x1 + 1, y1 + 1];
   };
-  window.buildPic = async (o, ownName) => {
-    const s = S[ownName || o.sheet], [w, h] = o.size, log = {}; let p, core = null;
+  window.buildPic = async (o) => {
+    const s = S[o.sheet], [w, h] = o.size, log = {}; let p, core = null;
     if (o.kind === 'band') {
       p = resample(s, [o.x0, o.axis - o.half, o.x1 - o.x0, o.half * 2], w, h);
       let top = 1e9, bot = -1; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (p[(y * w + x) * 4 + 3] > 0.1) { top = Math.min(top, y); bot = Math.max(bot, y); }
@@ -173,7 +173,7 @@ await page.evaluate(() => {
     } else if (o.kind === 'bar') {
       p = resample(s, [o.x0, o.axis - o.half, o.x1 - o.x0, o.half * 2], w, h);
     } else {
-      const bx = ownName ? [0, 0, s.W, s.H] : o.box, [x0, y0, x1, y1] = !ownName && o.solid || solidBox(s, bx), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+      const [x0, y0, x1, y1] = o.solid || solidBox(s, o.box), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
       // the picture holds the solid box plus a margin for the glow, at the stored aspect
       const m = 1.22, half = Math.max((x1 - x0) / 2 * m, (y1 - y0) / 2 * m * w / h), hh = half * h / w;
       p = resample(s, [cx - half, cy - hh, half * 2, hh * 2], w, h);
@@ -201,13 +201,9 @@ for (const f of Object.keys(SHA)) {
   src[f] = sha;
   await page.evaluate(([n, b64]) => loadSheet(n, b64), [f, buf.toString('base64')]);
 }
-for (const o of Object.values(PICS)) if (o.own && find(o.own)) {
-  const buf = fs.readFileSync(find(o.own)); src[o.own] = crypto.createHash('sha256').update(buf).digest('hex');
-  await page.evaluate(([n, b64]) => loadSheet(n, b64), [o.own, buf.toString('base64')]);
-}
 const data = {}, meta = {}, log = [];
 for (const [name, o] of Object.entries(PICS)) {
-  const r = await page.evaluate(([o, own]) => buildPic(o, own), [o, o.own && src[o.own] ? o.own : null]);
+  const r = await page.evaluate((o) => buildPic(o), o);
   data[name] = r.b64; meta[name] = r.core ? { w: r.w, h: r.h, core: r.core, tall: r.tall } : { w: r.w, h: r.h, tall: r.tall };
   fs.writeFileSync(path.join(OUT, name + '.png'), Buffer.from(r.png, 'base64'));
   const bytes = Buffer.from(r.b64, 'base64');
@@ -217,7 +213,7 @@ for (const [name, o] of Object.entries(PICS)) {
 const file = path.join(ROOT, 'fx-raster.js');
 fs.writeFileSync(file, [
   '// GG-FX-RASTER-01: the bitmaps of the Smuga trails, the Efekt particles and the Finisz decorations, WebP as data: URLs (release graph =',
-  '// JS/CSS only). Built by tools/build-fx-raster.mjs from five sheets generated in ChatGPT (2026-12-03) from the owner\'s prompt; drawn by',
+  '// JS/CSS only). Built by tools/build-fx-raster.mjs from six sheets generated in ChatGPT (2026-12-03) from the owner\'s prompt; drawn by',
   '// FX_RASTER in game.js. META: the picture\'s size in px; core = the part of it the solid shape takes (x, y), the rest is its glow;',
   '// tall = how much of its height is not empty (a strip: of each tenth of its length).',
   'export const FX_RASTER_META = ' + JSON.stringify(meta) + ';',

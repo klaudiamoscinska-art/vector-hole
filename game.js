@@ -2520,7 +2520,7 @@ const FX_ICON_PICS = {
   effect: {
     classic: [0, 90, 180, 270].map(a => ['classic', -3, 8.2, 16.4, 7.6, `rotate(${a + 45} 12 12)`]),
     pixel: [['pixel', 1, 0, 14.5, 14.5], ['pixel', 13, 8.5, 10, 10], ['pixel', 2.5, 14, 9.5, 9.5]],
-    petal: [90, 210, 330].map(a => ['petal', 11.4, 7.1, 12.6, 9.8, `rotate(${a - 180} 12 12)`]),
+    petal: [90, 210, 330].map(a => ['petal', 11.4, 7.28, 12.6, 9.45, `rotate(${a - 180} 12 12)`]),
     rift: [['rift', -1.5, 5.25, 27, 13.5, 'rotate(-60 12 12)']],
     prism: [['prism', 0, -0.8, 24, 24]]
   },
@@ -4798,7 +4798,7 @@ const FX_TRAIL_PICS = { ribbon: ['trailEmber'], helix: ['trailVortex'], prism: [
 const FX_SHAPE_PICS = { classic: ['classic'], pixel: ['pixel'], petal: ['petal'], rift: ['rift'], prism: ['prism'] };
 const FX_DECO_PICS = { wave: ['wave'], peak: ['peak'], storm: ['storm'], prism: ['bar0', 'bar1', 'bar2', 'bar3', 'crystalCyan', 'crystalGold'] };
 // Half the length of each particle's solid shape, in particle sizes (Canvas: pixel 1, petal 2.2, rift 2.6, prism 1.6).
-const FX_SHAPE_HALF = { pixel: 1.45, petal: 2.4, rift: 2.8, prism: 1.75 };
+const FX_SHAPE_HALF = { pixel: 1.45, petal: 2.15, rift: 2.8, prism: 1.75 };
 const FX_STAMP_SIZES = [24, 48, 96];
 const FX_STAMPS_MAX = 96;   // stamps kept (Klasyczny: one per color and size)
 const FX_BANDS_MAX = 10;    // sliced strips kept (4 trails x 2 qualities, the wave)

@@ -5,7 +5,7 @@ Starsze, szczegółowe plany wersji (v2–v12) zostały usunięte w v13 —
 są w historii gita (`git log -- docs/`).
 
 ## GG-FX-RASTER-01 — malowane smugi, efekty pochłaniania i ozdoby Finiszu (lokalnie; tylko wygląd; zapis nadal v13; ceny, odblokowania, id, nazwy, opisy, liczba, prędkość, życie i losowość cząstek, punkty śladu oraz czas i napis banera bez zmian)
-- Grafika: generated in ChatGPT (2026-12-03) from the owner's prompt — pięć arkuszy RGBA 1536×1024 (SHA-256 w narzędziu). Płatek Neonowej Róży jest prowizoryczny: lepszy wystarczy dołożyć do arkuszy jako `platek.png` i uruchomić narzędzie.
+- Grafika: generated in ChatGPT (2026-12-03) from the owner's prompt — pięć arkuszy RGBA 1536×1024 i osobny płatek Neonowej Róży 1254×1254 (SHA-256 w narzędziu).
 - `tools/build-fx-raster.mjs --sheets=DIR [--check]` (dev-only) → `fx-raster.js` (22 bitmapy WebP jako `data:`, ok. 167 KB, próg 300 KB): zeruje resztki pod progiem alfy, sprowadza barwy do palety z zachowaniem jasności, przycina i wygasza brzegi.
 - `game.js`: `FX_RASTER` — przedmiot jest w całości z bitmap albo w całości z Canvas (przed wczytaniem i po błędzie: dotychczasowy rysunek). Dekodowanie na żądanie; noszone przedmioty na starcie rundy. Smuga-pas jest pocięta na plasterki, które się wygładzają i dodają bez szwów wzdłuż śladu; Iskra i Impuls to stemple. Klasyczny bierze kolor zjedzonego obiektu z podręcznej listy stempli; Pryzmat ma jedną bitmapę z czterema kolorami. Ikony Efektów i Finiszów w Warsztacie z bitmap (Finisz Klasyczny bez zmian).
 - Testy: nowy `qa/fxraster1.mjs`; listy plików wydania w `qa/release.mjs` i `qa/crazygames-basic1.mjs`.
