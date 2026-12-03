@@ -4803,8 +4803,8 @@ const FX_STAMP_SIZES = [24, 48, 96];
 const FX_STAMPS_MAX = 96;   // stamps kept (Klasyczny: one per color and size)
 const FX_BANDS_MAX = 10;    // sliced strips kept (4 trails x 2 qualities, the wave)
 // A trail strip: its head end `head` r behind the vortex' middle (under the rim), at least `min` and at most `len` r long (a shorter
-// trail shows its head part, thinning out), at most `half` r wide to each side, `alpha` opaque; n slices (gfx 0: fewer).
-const FX_TRAIL = { head: 0.8, min: 3.5, len: 3.8, half: 0.76, n: 20, nLite: 11, alpha: 0.7 };
+// trail shows its head part, thinning out), at most `half` r wide to each side; alpha: how much of its light is added (what is under it stays visible); n slices (gfx 0: fewer).
+const FX_TRAIL = { head: 0.8, min: 3.5, len: 3.8, half: 0.76, n: 20, nLite: 11, alpha: 0.58 };
 const FX_RASTER = {
   pics: {},          // name -> { status: 'loading' | 'ready' | 'failed', img, done }
   stamps: new Map(), bands: new Map(),
@@ -4945,7 +4945,7 @@ function drawAuraTrailRaster(ctx, pts, r, kind, time, lite) {
       put(im, 0, im.width, im.height, p.x - dy * side, p.y + dx * side, v === 2 ? dx : 1, v === 2 ? dy : 0, half * meta.w / long, half * meta.h / long);
     }
   } else if (kind === 'pulse') {
-    const P = sampleFxPath(pts, r * 0.95, r * 0.5, lite ? 4 : 6), meta = FX_RASTER_META.pulse;
+    const P = sampleFxPath(pts, r * 0.95, r * (lite ? 0.8 : 0.5), lite ? 3 : 6), meta = FX_RASTER_META.pulse;
     for (let j = 0; j < P.n; j++) {
       const a = j > 0 ? j - 1 : j, b = j < P.n - 1 ? j + 1 : j;
       const ex = a === b ? pts[pts.length - 1].x - P.x[j] : P.x[a] - P.x[b], ey = a === b ? pts[pts.length - 1].y - P.y[j] : P.y[a] - P.y[b], d = Math.hypot(ex, ey) || 1;
