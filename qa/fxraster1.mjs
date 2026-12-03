@@ -17,8 +17,9 @@
 //         Warsztat icons follow the vortex on show (not owned too) and go back, nothing saved
 //  - FX-9 cost: a whole frame of a round with each look worn, its bitmaps decoded, against the same frame on Canvas, rasterized on the GPU
 //         (full Chromium, as perf1 --gpu); the software rasterizer's numbers are printed too (no gate); the load time (--base)
+//  - FX-11 Warsztat on phones, PL and EN: no Smuga / Efekt / Finisz description is cut, full and pinned card, worn and only looked at
 //  - FX-8 Warsztat: painted icons on both tabs, the Finisz Klasyczny one unchanged, no outside request, no errors
-// Usage: node qa/fxraster1.mjs [--base=DIR] [--only=module,color,fallback,trail,same,cache,finish,icons,vortex,cost]
+// Usage: node qa/fxraster1.mjs [--base=DIR] [--only=module,color,fallback,trail,same,cache,finish,icons,vortex,text,cost]
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium, serve, openGame, veteranSave, report, ROOT, OUT, isMain, frozenDateScript, QA_RANDOM } from './lib.mjs';
@@ -555,10 +556,52 @@ async function iconChecks(dir) {
   return out;
 }
 
+async function textChecks(dir) {
+  const out = [];
+  const { server, url } = await serve({ root: dir });
+  for (const [w, h] of [[360, 640], [375, 667], [390, 844]]) for (const locale of ['pl-PL', 'en-US']) {
+    const g = await openGame(url, { viewport: { width: w, height: h }, mobile: true, deviceScaleFactor: 1, locale }), p = g.page;
+    const s = await veteranSave(p, { runsPlayed: 6 });
+    await p.evaluate((x) => localStorage.setItem('vectorHoleSave_v1', JSON.stringify(x)), s);
+    await p.reload();
+    await p.waitForFunction(() => window.game && window.__qaBridge && window.__qaBridge.ready && window.game.state === GameState.MENU);
+    const r = await p.evaluate(async () => {
+      const G = window.game, el = document.getElementById('warsztatLookValue'), card = document.querySelector('#shopScreen .warsztat-preview'), box = card.querySelector('.warsztat-preview-labels'), cut = [];
+      let n = 0;
+      G.openWarsztatScreen();
+      await document.fonts.ready;
+      for (const [cat, tab, list] of [['aura', 'tabAuras', AURAS], ['effect', 'tabEffects', EAT_EFFECTS], ['overdriveSkin', 'tabOverdrive', OVERDRIVE_SKINS]]) {
+        document.getElementById(tab).click();
+        for (const item of list) for (const look of [false, true]) {
+          const worn = G.pendingLoadout[cat];
+          G.pendingLoadout[cat] = item.id;
+          G.warsztatFocus = look ? { cat, item, noun: '', worn } : null;
+          G.updateWarsztatPreview();
+          for (const stuck of [false, true]) {
+            card.classList.toggle('stuck', stuck);
+            await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
+            n++;
+            // (the box centers its lines: 6 px too many = 3 px of empty line height at either end, as before)
+            if (el.scrollHeight - el.clientHeight > 1 || box.scrollHeight - box.clientHeight > 6) cut.push([item.id, look ? 'look' : 'worn', stuck ? 'pinned' : 'full', el.scrollHeight - el.clientHeight, box.scrollHeight - box.clientHeight].join(' '));
+          }
+          card.classList.remove('stuck');
+          G.warsztatFocus = null;
+          G.pendingLoadout[cat] = worn;
+        }
+      }
+      return { n, cut };
+    });
+    out.push(report(`FX-11 Warsztat ${w}x${h} ${locale.slice(0, 2).toUpperCase()}: no description is cut (17 items, worn and looked at, full and pinned card)`, r.n === 68 && !r.cut.length, `${r.n} states ` + JSON.stringify(r.cut)));
+    await g.browser.close();
+  }
+  server.close();
+  return out;
+}
+
 export async function runFxRasterChecks(baseRoot) {
   fs.mkdirSync(DIR, { recursive: true });
   const dir = copyRoot(ROOT, 'cand'), baseDir = baseRoot ? copyRoot(path.resolve(baseRoot), 'base') : null, out = [];
-  const parts = { module: () => moduleChecks(dir), color: () => colorChecks(dir), fallback: () => fallbackChecks(dir, baseDir), trail: () => trailChecks(dir), same: () => sameChecks(dir, baseDir), cache: () => cacheChecks(dir), finish: () => finishChecks(dir), icons: () => iconChecks(dir), vortex: () => vortexChecks(dir), cost: () => costChecks(dir, baseDir) };
+  const parts = { module: () => moduleChecks(dir), color: () => colorChecks(dir), fallback: () => fallbackChecks(dir, baseDir), trail: () => trailChecks(dir), same: () => sameChecks(dir, baseDir), cache: () => cacheChecks(dir), finish: () => finishChecks(dir), icons: () => iconChecks(dir), vortex: () => vortexChecks(dir), text: () => textChecks(dir), cost: () => costChecks(dir, baseDir) };
   for (const [k, fn] of Object.entries(parts)) if (want(k)) out.push(...await fn());
   return out;
 }

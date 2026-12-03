@@ -5450,6 +5450,14 @@ body:not(.wide):not(.compact) #shopScreen .warsztat-preview.stuck .warsztat-prev
 body:not(.wide):not(.compact) #shopScreen .warsztat-preview.stuck .warsztat-preview-name { font-size: 17px; -webkit-line-clamp: 1; }
 body:not(.wide):not(.compact) #shopScreen .warsztat-preview.stuck .u2-status { padding: 3px 8px; font-size: 9.5px; }
 body:not(.wide):not(.compact) #shopScreen .warsztat-preview.stuck .warsztat-preview-loadout { font-size: 10px; line-height: 1.35; -webkit-line-clamp: 2; }
+/* GG-FX-RASTER-01: the new descriptions are a line longer; the labels box keeps its height. */
+body:not(.wide):not(.compact) #shopScreen .warsztat-look strong { font-size: 12px; -webkit-line-clamp: 3; }
+body:not(.wide):not(.compact) #shopScreen .warsztat-preview.stuck .warsztat-look strong { font-size: 10px; }
+body:not(.wide):not(.compact) #shopScreen .warsztat-preview.stuck .warsztat-preview-labels { gap: 1px; }
+@media (max-height: 640px), (max-width: 340px) {
+  body:not(.wide):not(.compact) #shopScreen .warsztat-look strong { font-size: 11px; }
+  body:not(.wide):not(.compact) #shopScreen .warsztat-preview-labels { gap: 1px; }
+}
 /* Desktop: a lower stage, so the four category tabs stay in view under the taller label column. */
 body.wide:not(.compact) #shopScreen .warsztat-preview-stage { height: 186px; }
 body.compact #shopScreen .skin-card .u2-src { font-size: 9px; }
