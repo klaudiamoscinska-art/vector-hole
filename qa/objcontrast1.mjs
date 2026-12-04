@@ -35,7 +35,7 @@ const FROZEN_T = 600000;
 const TAG = opt('tag', '');
 const DIR = path.join(OUT, '20261204-obiekty-kontrast' + TAG);
 const SHOTS = path.join(DIR, 'zrzuty-final');
-const SHEET_MAX = 5 * 1024 * 1024;
+const SHEET_MAX = 5000000;   // 5 MB in decimal bytes (the size a file browser and the coordinator report)
 const SHOT_SET = ['phone-small', 'phone-big', 'pc-small', 'cg-small'];   // frame-size pairs (the owner's final set)
 
 /** A served copy of a checkout whose game.js also exports what this script reads (QA-only; the game's own export list is untouched). */
@@ -286,8 +286,9 @@ async function sheets(shots, sectors) {
         colw = Math.floor(colw * 0.85);
       }
       fs.writeFileSync(file, Buffer.from(b64, 'base64'));
-      out[sec] = { file: path.relative(ROOT, file), MB: +(fs.statSync(file).size / 1048576).toFixed(2), colw };
-      console.log(`  sheet ${out[sec].file} (${out[sec].MB} MB, ${colw} px per column)`);
+      const bytes = fs.statSync(file).size;
+      out[sec] = { file: path.relative(ROOT, file), bytes, MB: +(bytes / 1e6).toFixed(2), under5MB: bytes < SHEET_MAX, colw };
+      console.log(`  sheet ${out[sec].file} (${bytes} B = ${out[sec].MB} MB, ${colw} px per column)`);
     }
   } finally { await browser.close(); }
   return out;
@@ -372,6 +373,10 @@ export async function run({ base, shots = SHOT_SET, sectors = Object.keys(SECTOR
     const p = metrics.popin || {};
     results.push(report('objcontrast1 POP: a real phone round outlines the kinds of its first frame and then all 21, no slice over 8 ms', p.firstMs != null && p.allMs != null && p.longestSliceMs <= 8, JSON.stringify(p)));
   } else results.push(report('objcontrast1 POP', true, 'NOT RUN: --nopopin'));
+  if (metrics.sheets) {
+    const sh = Object.entries(metrics.sheets);
+    results.push(report('objcontrast1 SHEETS: every final-<strefa>.png under 5 MB (5,000,000 bytes)', sh.length > 0 && sh.every(([, s]) => s.under5MB), sh.map(([k, s]) => `${k} ${s.bytes} B`).join('; ')));
+  }
   return results;
 }
 

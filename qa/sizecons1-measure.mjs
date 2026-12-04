@@ -31,8 +31,10 @@ export function exportedRoot(root, name) {
   return dir;
 }
 
-export async function measurePage(page, radii) {
-  return page.evaluate(async ({ KIND_TIER, radii }) => {
+/** `edible` (GG-OBJ-CONTRAST-01, a candidate page in its default look): the objects are drawn as the round draws them -- true = the
+ *  edible look (contour + light rim), false = the locked one (contour) --, after every kind's outlined copies are made. */
+export async function measurePage(page, radii, edible) {
+  return page.evaluate(async ({ KIND_TIER, radii, edible }) => {
     const m = await import(document.querySelector('script[type="module"][src]').src);
     const T = m.TIERS, g = window.game;
     const kindTier = {}; for (const [name, t] of Object.entries(T)) for (const k of t.subtypes) kindTier[k] = name;
@@ -81,11 +83,16 @@ export async function measurePage(page, radii) {
     // ---- objects
     for (const k of Object.keys(KIND_TIER)) m.__qaRaster.get(k, KR[k] || T[kindTier[k]].minR);
     await new Promise(r => setTimeout(r, 1500));
+    if (edible !== undefined) for (let i = 0; i < 300; i++) {   // the outlined copies: one slice of work per animation frame
+      if (Object.keys(KIND_TIER).every(k => { const b = m.__qaRaster.get(k, KR[k] || T[kindTier[k]].minR); return b && b.img.ggContrast; })) break;
+      await new Promise(r => setTimeout(r, 50));
+    }
+    if (edible !== undefined) out.outlinedAll = Object.keys(KIND_TIER).every(k => { const b = m.__qaRaster.get(k, KR[k] || T[kindTier[k]].minR); return b && b.img.ggContrast; });
     for (const k of Object.keys(KIND_TIER)) {
       const tier = T[kindTier[k]], r = KR[k] || tier.minR, H = Math.ceil(r * 2.2), W = H * 2 * S;
       const cv = document.createElement('canvas'); cv.width = cv.height = W;
       const c = cv.getContext('2d'); c.setTransform(S, 0, 0, S, H * S, H * S);
-      m.__qaDraw(c, k, tier.color, r, 0, 0, { raster: true, live: false });
+      m.__qaDraw(c, k, tier.color, r, 0, 0, edible === undefined ? { raster: true, live: false } : { raster: true, live: false, edible });
       const d = c.getImageData(0, 0, W, W).data;
       let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, mr = 0;
       for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) if (d[(j * W + i) * 4 + 3] > 140) {
@@ -100,7 +107,7 @@ export async function measurePage(page, radii) {
     // the Arena growth curve in use (units -> R), sampled
     out.curve = []; for (let u = 0; u <= 200; u += 0.5) out.curve.push([u, +arfu(u).toFixed(3)]);
     return out;
-  }, { KIND_TIER, radii });
+  }, { KIND_TIER, radii, edible });
 }
 
 export async function measure(root, tag, radii) {

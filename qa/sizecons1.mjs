@@ -294,9 +294,9 @@ export async function run({ base, only, seeds, reps, profiles, tag }) {
       check('SC-CONTRACT-scope: the Arena curve is read only by Hole.growUnits() and the rivals\' passive growth; Campaign sets its radius from radiusForUnits()', (src.match(/arenaRadiusForUnits\(arenaUnitsForRadius\(/g) || []).length === 2 && /this\.player\.setRadius\(radiusForUnits\(this\.mission\.growthUnits\)\)/.test(src), {});
     }
     if (['contract', 'geom', 'gate', 'surge', 'start', 'spawn', 'daily'].some(s => only.includes(s))) {
-      // GG-OBJ-CONTRAST-01: FINAL runs with ?objContrast=off (loopback QA switch: the base look). The default look outlines every Arena
-      // bitmap (a contour around the art), which the geom section would count as picture length; the size contract is about the art.
-      // The logic sections (gate, surge, start, spawn, daily) do not depend on it. The outlined lengths are printed after SC-GEOM (info).
+      // GG-OBJ-CONTRAST-01: FINAL runs with ?objContrast=off (loopback QA switch: the base look, the art alone) so its rows compare with
+      // BEFORE's; the default outlined look is measured on a second FINAL page after SC-GEOM and gated by the same contract
+      // (SC-GEOM-*-outlined). The logic sections (gate, surge, start, spawn, daily) do not depend on the look.
       const S = {}; for (const v of ['BEFORE', 'FINAL']) S[v] = await session(urls[v] + (v === 'FINAL' ? '?objContrast=off' : ''), 'pc');
       try {
         if (only.includes('contract') || only.includes('gate')) {
@@ -326,10 +326,20 @@ export async function run({ base, only, seeds, reps, profiles, tag }) {
           const order = (rows, key) => [2, 3, 4, 5].every(t => Math.max(...rows.filter(r => r.tier === t).map(r => r[key])) < Math.min(...rows.filter(r => r.tier === t + 1).map(r => r[key])));
           check('SC-GEOM-order: FINAL keeps the tiers in order (every T(n) radius and picture smaller than every T(n+1))', order(Fn, 'r') && order(Fn, 'L'), [2, 3, 4, 5, 6].map(t => [t, Fn.filter(r => r.tier === t).map(r => r.r + '/' + r.L)]));
           check('SC-GEOM-bitmap: FINAL draws every kind from its approved bitmap at the new radius', Fn.every(r => r.bitmap), Fn.filter(r => !r.bitmap).map(r => r.kind));
-          { // the outlined look (default), info only: the dark contour adds to L
+          { // GG-OBJ-CONTRAST-01 round 3: the contour counts in the size -- the default (outlined) look keeps the same contract, measured as
+            // the round draws it: the locked look (contour) at the last locked radius, the edible look (contour + light rim) at unlock
             const g2 = await session(urls.FINAL, 'pc');
-            try { const On = geomTable({ BEFORE: all.BEFORE, FINAL: await measurePage(g2.page, RADII) }).filter(r => r.variant === 'FINAL'); results.data.geomOutlined = On;
-              console.log('outlined (default look, not gated): L/disc at the last locked radius ' + Math.min(...On.map(r => r.L_over_body_lockEnd)).toFixed(3) + '-' + Math.max(...On.map(r => r.L_over_body_lockEnd)).toFixed(3) + ', at unlock ' + Math.min(...On.map(r => r.L_over_body_unlock)).toFixed(3) + '-' + Math.max(...On.map(r => r.L_over_body_unlock)).toFixed(3) + ' (art: ' + Math.min(...Fn.map(r => r.L_over_body_unlock)).toFixed(3) + '-' + Math.max(...Fn.map(r => r.L_over_body_unlock)).toFixed(3) + ')');
+            try {
+              const ML = await measurePage(g2.page, RADII, false), ME = await measurePage(g2.page, RADII, true);
+              check('SC-GEOM-outlined-ready: every kind drawn from its outlined copies (else the two checks below would measure the art)', ML.outlinedAll && ME.outlinedAll, { locked: ML.outlinedAll, edible: ME.outlinedAll });
+              const Lk = geomTable({ BEFORE: all.BEFORE, FINAL: ML }).filter(r => r.variant === 'FINAL');
+              const Ed = geomTable({ BEFORE: all.BEFORE, FINAL: ME }).filter(r => r.variant === 'FINAL');
+              results.data.geomOutlined = { locked: Lk, edible: Ed };
+              check('SC-GEOM-locked-outlined: FINAL default look (contour), all 19 kinds: a locked object is never shorter than the vortex disc', Lk.length === 19 && Lk.every(r => r.L_over_body_lockEnd >= 1.0 && r.looksEatableShare === 0), Lk.map(r => [r.kind, r.L_over_body_lockEnd, r.looksEatableShare]));
+              check('SC-GEOM-unlock-outlined: FINAL default look (contour + light rim), all 19 kinds: at unlock the object fits inside the disc (L <= 0.96 disc)', Ed.length === 19 && Ed.every(r => r.L_over_body_unlock <= 0.96), Ed.map(r => [r.kind, r.L_over_body_unlock]));
+              const rg = (rows, key) => Math.min(...rows.map(r => r[key])).toFixed(3) + '-' + Math.max(...rows.map(r => r[key])).toFixed(3);
+              const lr = (rows) => { const q = rows.map(r => r.L / Fn.find(f => f.kind === r.kind).L); return 'x' + Math.min(...q).toFixed(3) + '-x' + Math.max(...q).toFixed(3); };
+              console.log(`outlined vs art: L/disc locked ${rg(Lk, 'L_over_body_lockEnd')} (art ${rg(Fn, 'L_over_body_lockEnd')}), unlock ${rg(Ed, 'L_over_body_unlock')} (art ${rg(Fn, 'L_over_body_unlock')}); L outlined / L art: locked ${lr(Lk)}, edible ${lr(Ed)}`);
             } finally { await g2.browser.close(); }
           }
         }
