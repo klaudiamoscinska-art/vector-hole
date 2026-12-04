@@ -1,6 +1,7 @@
 # Dobór skilli, modelu, effortu i trybu
 
-Wczytywane przez koordynatora na etapie 1 (karta zadania). Wybierz **najtańszy wariant,
+Wczytywane przez koordynatora na etapie 1 (karta zadania) oraz przy każdej rundzie
+poprawek (etap 4/5): model rundy wpisz do STAN.md. Wybierz **najtańszy wariant,
 który wykona krok dobrze**. W razie wątpliwości między dwoma poziomami bierz wyższy
 tylko dla kroków z ryzykiem dla zapisu, ekonomii, publikacji lub wydajności.
 
@@ -10,10 +11,13 @@ tylko dla kroków z ryzykiem dla zapisu, ekonomii, publikacji lub wydajności.
 |---|---|---|
 | Inwentaryzacja plików, podsumowanie logów, sumy kontrolne, mechaniczne edycje dokumentacji | `haiku` | `low` |
 | Uruchomienie testów i odczyt wyników, aktualizacja CHANGELOG/dokumentacji, drobna poprawka CSS lub tekstu (+`I18N_EN`) | `sonnet` | `low` |
-| Wdrożenie grafiki według istniejącego wzorca (nowe bitmapy w module `data:`, podmiana tekstury), mała zmiana UI w menu | `sonnet` | `medium` |
+| Wdrożenie grafiki według istniejącego wzorca bez zmian kodu rysowania (nowe bitmapy w module `data:`, podmiana tekstury), mała zmiana UI w menu | `sonnet` | `medium` |
 | Nowa mała funkcja UI/menu, rozbudowa testów `qa/`, nowy wzorzec wczytywania grafiki | `sonnet` | `high` |
-| Rozgrywka, balans, ekonomia, zapis/migracja, wydajność (pętla renderu), workflow/skrypt wydania, bezpieczeństwo, trudny błąd, refaktor między modułami | `opus` | `high` |
-| To samo, ale po dwóch nieudanych rundach albo przy bardzo szerokim zakresie | `opus` | `xhigh` — tylko po zgodzie właścicielki |
+| Grafika lub efekt ze zmianą kodu rysowania według istniejącego wzorca: wpięcie nowych bitmap/efektów w istniejący cache i warstwę, bez zmiany polityki cache, warstwy podłogi, rozgrywki, kolizji ani progów `qa/perf1.mjs` | `sonnet` | `high` |
+| Runda poprawek zadania z wiersza `sonnet` z samymi ustaleniami DROBNE (zadania z wiersza `opus` zostają na `opus`) | `sonnet` | `medium` |
+| Rozgrywka, balans, ekonomia, zapis/migracja, wydajność (frame-time, pamięć, polityka cache, warstwy podłogi, nowy mechanizm renderu, progi wydajności), workflow/skrypt wydania, bezpieczeństwo, trudny błąd, refaktor między modułami | `opus` | `high` |
+| Zadanie z wiersza `sonnet` `high` po nieudanej rundzie (BLOKUJĄCE albo WAŻNE, którego koordynator nie uzna za drobną poprawkę; liczy się też rozbieżność z jego weryfikacji). Zadanie `sonnet` `low`/`medium`: najpierw ten sam model o jeden poziom effortu wyżej | `opus` | `high` |
+| Zadanie z dowolnego wiersza po dwóch nieudanych rundach albo zadanie z wiersza `opus` o bardzo szerokim zakresie | `opus` | `xhigh` — tylko po zgodzie właścicielki |
 
 `max` — wyłącznie na wyraźne polecenie właścicielki.
 
