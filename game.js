@@ -5370,12 +5370,12 @@ class Particle {
       ctx.globalAlpha = this.kind === 'suck' ? Math.min(1, t * 2) : t;
       drawEffectShape(ctx, this.shape, this.x, this.y, this.radius * (this.kind === 'suck' ? 0.9 : 0.6 + 0.4 * t) * (own ? big * 1.3 : 1), this.rot, own && this.shape !== 'prism' ? fxLight(this.color) : this.color, this.vx, this.vy, own > 0);
     } else if (this.kind === 'suck' && FX_RASTER.ready(FX_SHAPE_PICS.classic)) {
-      // GG-FX-RASTER-01: Klasyczny's streak, a bitmap in the eaten object's color (the rivals' bites too, as before)
+      // GG-FX-RASTER-01: Klasyczny's streak, a bitmap in the eaten object's color (the rivals' bites too, as before); at most the largest stamp size (a bigger one would be a full-size canvas per color)
       const v = Math.hypot(this.vx, this.vy), R = this.radius * big, len = R + clamp(v * 0.06, R * 3.4, R * 7), hh = R * 2.1;
       ctx.globalAlpha = Math.min(1, t * 2);
       ctx.translate(this.x, this.y);
       ctx.rotate(Math.atan2(this.vy, this.vx));
-      const im = FX_RASTER.stamp('classic', len * 1.1 * FX_RASTER.scale, this.color), k = FX_RASTER_META.classic.tall;
+      const im = FX_RASTER.stamp('classic', Math.min(FX_STAMP_SIZES[2], len * 1.1 * FX_RASTER.scale), this.color), k = FX_RASTER_META.classic.tall;
       ctx.drawImage(im, 0, im.height * (1 - k) / 2, im.width, im.height * k, R - len, -hh * k, len * 1.1, hh * 2 * k);
     } else if (this.kind === 'suck') {
       ctx.globalAlpha = Math.min(1, t * 2);
