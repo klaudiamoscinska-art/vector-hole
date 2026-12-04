@@ -12,7 +12,10 @@ tylko dla kroków z ryzykiem dla zapisu, ekonomii, publikacji lub wydajności.
 | Uruchomienie testów i odczyt wyników, aktualizacja CHANGELOG/dokumentacji, drobna poprawka CSS lub tekstu (+`I18N_EN`) | `sonnet` | `low` |
 | Wdrożenie grafiki według istniejącego wzorca (nowe bitmapy w module `data:`, podmiana tekstury), mała zmiana UI w menu | `sonnet` | `medium` |
 | Nowa mała funkcja UI/menu, rozbudowa testów `qa/`, nowy wzorzec wczytywania grafiki | `sonnet` | `high` |
-| Rozgrywka, balans, ekonomia, zapis/migracja, wydajność (pętla renderu), workflow/skrypt wydania, bezpieczeństwo, trudny błąd, refaktor między modułami | `opus` | `high` |
+| Grafika lub efekt w pętli renderu według istniejącego wzorca (bitmapy, cache sprite'ów, kolejność warstw), bez zmian rozgrywki, kolizji ani progów `qa/perf1.mjs` | `sonnet` | `high` |
+| Rundy poprawek po recenzji z samymi ustaleniami DROBNE | `sonnet` | `medium` |
+| Rozgrywka, balans, ekonomia, zapis/migracja, nowy mechanizm renderu lub zmiana progów wydajności, workflow/skrypt wydania, bezpieczeństwo, trudny błąd, refaktor między modułami | `opus` | `high` |
+| Zadanie z wiersza `sonnet` po jednej nieudanej rundzie (recenzja: BLOKUJĄCE lub WAŻNE poza zakresem drobnej poprawki) | `opus` | `high` |
 | To samo, ale po dwóch nieudanych rundach albo przy bardzo szerokim zakresie | `opus` | `xhigh` — tylko po zgodzie właścicielki |
 
 `max` — wyłącznie na wyraźne polecenie właścicielki.
