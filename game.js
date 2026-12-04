@@ -4808,12 +4808,12 @@ const PRISM_COLORS = ['#50F0FA', '#FF54AD', '#EFCB63', '#9875FF'];
 // vortex's trail fades in about a second (a big one a little slower).
 const AURA_TRAIL = { gap: 0.3, step: 0.12, maxPts: 14, jump: 3, life: (r) => 0.9 + Math.min(r, 300) / 300, reach: 3.2, idle: 1.5 };
 /** GG-FX-RASTER-01: how long a trail point of a vortex of radius r lives and how often one is dropped. Up to r 60 as above (k 0);
- *  a bigger vortex is slow for its size and would cover its own trail, so from r 60 to 90 (k 0 .. 1) its points live long enough
+ *  a bigger vortex is slow for its size and would cover its own trail, so from r 60 to 65 (k 0 .. 1, steep: from r 61 on it is seen 1.3 r behind the rim) its points live long enough
  *  to lie `reach` r behind its center at its normal speed, dropped at most maxPts per life. The points stay where they were dropped;
  *  a stopped big vortex ages them faster, so its trail still shrinks from the tail and is gone within
  *  `idle` s (Hole.sampleTrail()). Display only. */
 function trailTiming(r) {
-  const T = AURA_TRAIL, life = T.life(r), k = clamp((r - 60) / 30, 0, 1);
+  const T = AURA_TRAIL, life = T.life(r), k = Math.pow(clamp((r - 60) / 5, 0, 1), 0.15);
   if (!k) return { k, life, step: T.step };
   const v = Math.max(45, BASE_SPEED * Math.pow(BASE_RADIUS / r, 0.22)), long = life + k * Math.max(0, T.reach * r / v - life);
   return { k, life: long, step: Math.max(T.step, long / (T.maxPts - 1)) };
@@ -13348,7 +13348,8 @@ class Hole {
    *  no line ever crosses the map. Returns { x, y, a } oldest -> newest, the
    *  vortex itself last. */
   sampleTrail(time) {
-    const T = AURA_TRAIL, buf = this.trail || (this.trail = []), { k, life, step } = trailTiming(this.radius);
+    // the timing follows the real radius, not the drawn one (draw(): growPop, fxSquash), so a bite never cuts the trail
+    const T = AURA_TRAIL, buf = this.trail || (this.trail = []), { k, life, step } = trailTiming(this.realR || this.radius);
     const last = buf[buf.length - 1];
     const moved = last ? Math.hypot(this.x - last.x, this.y - last.y) : 0;
     if (last && (time < last.t || moved > Math.max(120, this.radius * T.jump))) buf.length = 0;
@@ -13476,10 +13477,12 @@ class Hole {
     // inhales while something heavy falls in and rings after the gulp.
     this.radius = realRadius * (1 + 0.14 * pop + (this.fxSquash || 0));
     this.growPop = pop;
+    this.realR = realRadius;
     try {
       this.drawBody(ctx, time, inner, over);
     } finally {
       this.radius = realRadius;
+      this.realR = 0;
     }
   }
 

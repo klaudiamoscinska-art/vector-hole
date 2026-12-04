@@ -700,7 +700,7 @@ async function bigChecks(dir) {
     const mid = (a) => a.slice().sort((x, y) => x - y)[a.length >> 1];
     for (const it of fx.AURAS.filter(a => a.trail)) for (const lite of [false, true]) {
       const tag = it.id + (lite ? '/gfx0' : '');
-      for (const R of [14, 18, 30, 45, 60, 100, 200, 300, 480]) {
+      for (const R of [14, 18, 30, 45, 60, 61, 65, 75, 85, 100, 200, 300, 480]) {
         const h = driver(R), L = [], M = [], C = [], v = h.getSpeed(), F = Math.ceil(fx.trailTiming(R).life * 60) + 100;   // driven longer than a point lives
         for (let f = 0; f < F; f++) {
           const t = 10 + f / 60; h.x += v / 60;
@@ -729,6 +729,18 @@ async function bigChecks(dir) {
         for (let i = 1; i < L.length; i++) step = Math.max(step, Math.abs(L[i] - L[i - 1]) / (L[0] || 1));
         (res.stop[it.id] = res.stop[it.id] || {})[R] = [+(L.findIndex(q => q < L[0] * 0.02) / 60).toFixed(2), +step.toFixed(2)];
       }
+      // a big vortex bites while it is drawn (draw(): growPop, fxSquash): its trail keeps the same points as without the bites
+      {
+        const A = driver(200), B = driver(200), v = A.getSpeed(), cv = fxCanvas(64, 64); let worst = 0; B.auraId = it.id;
+        for (let f = 0; f < Math.ceil(fx.trailTiming(200).life * 60) + 240; f++) {
+          const t = 10 + f / 60; A.x += v / 60; B.x += v / 60;
+          if (f % 40 === 0) B.growPopAt = performance.now();
+          B.fxSquash = f % 40 < 12 ? -0.12 : f % 40 < 20 ? 0.08 : 0;
+          A.sampleTrail(t); B.draw(cv, t);
+          const la = A.trail.length, lb = B.trail.length; worst = Math.max(worst, Math.abs(la - lb));
+        }
+        res.bite = res.bite || {}; res.bite[it.id] = worst;
+      }
       // grows 100 -> 160 in bites: the length changes smoothly; a jump (death, a new start) leaves nothing behind
       {
         const h = driver(100), L = []; let step = 0;
@@ -742,10 +754,11 @@ async function bigChecks(dir) {
   });
   fs.writeFileSync(path.join(DIR, 'big.json'), JSON.stringify(r, null, 1));
   const S = (o) => JSON.stringify(o), big = (o) => Object.entries(o).filter(([R]) => +R > 60);
-  out.push(report('FX-12 straight on at its own speed every trail is seen at least 1.3 r behind the rim above r 60 (r 100-480; gfx 2 and 0)', Object.keys(r.len).length === 12 && Object.values(r.len).every(a => big(a).every(([, q]) => q >= 1.3)), S(r.len)));
+  out.push(report('FX-12 straight on at its own speed every trail is seen at least 1.3 r behind the rim above r 60 (r 61-480; gfx 2 and 0)', Object.keys(r.len).length === 12 && Object.values(r.len).every(a => big(a).every(([, q]) => q >= 1.3)), S(r.len)));
   out.push(report('FX-12 a trail point stays where it was dropped while it lives (r 60, 200, 480, driving on a bend)', Object.values(r.floor).every(a => Object.values(a).every(q => q[0] <= 0.01 && q[1] > 10)), S(r.floor)));
   out.push(report('FX-12 a stopped vortex: the trail is gone within 2.5 s and never drops or rises by more than 30 % of itself in one frame (r 60, 200, 480)', Object.values(r.stop).every(a => Object.values(a).every(q => q[0] >= 0 && q[0] <= 2.5 && q[1] <= 0.3)), S(r.stop)));
   out.push(report('FX-12 growing 100 -> 160 in bites the trail stays seen (>= 1 r) and its length never jumps by more than 0.6 r; after a jump nothing is left', Object.values(r.grow).every(q => q[0] >= 1 && q[1] <= 0.6) && Object.values(r.jump).every(q => q === 0), S(r.grow) + S(r.jump)));
+  out.push(report('FX-12 a big vortex biting (drawn bigger or smaller for a moment) keeps the same trail points as one that does not (r 200)', Object.values(r.bite || {}).length === 6 && Object.values(r.bite).every(q => q === 0), S(r.bite)));
   out.push(report('FX-12 Żar, Zawirowanie and Zorza: above r 100 a lit pixel is brighter than on 238abcd at r 60 (where its trail was still seen)', ['ember', 'vortex', 'starter_glow'].every(k => [200, 300, 480].every(R => r.mean[k][R] > TRAIL_238[k][60])), S(Object.fromEntries(['ember', 'vortex', 'starter_glow'].map(k => [k, r.mean[k]]))) + ' 238abcd: ' + S(TRAIL_238)));
   out.push(report('FX-12 on a light floor a trail hides at most about half of it (mean <= 0.5 over the pixels it lights, r 60 and 300)', Object.values(r.cover).every(a => Object.values(a).every(q => q[0] <= 0.5)), S(r.cover)));
   out.push(report('FX-12 no runtime errors, no outside request', !g.errors.length && !g.external.length, g.errors.concat(g.external).slice(0, 2).join(' | ')));
