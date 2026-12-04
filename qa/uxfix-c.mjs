@@ -143,7 +143,7 @@ async function effectChecks(url) {
   // Klasyczny's small-bite streaks start at the core and vanish at once (unchanged base behaviour);
   // a shaped effect starts them at the rim, so they are seen.
   const shapesOk = Object.entries(want).every(([id, sh]) => sh === null ? r[id].smallShapes.every(x => x === null) : r[id].smallShapes.length === 1 && r[id].smallShapes[0] === sh);
-  out.push(report('E1 FN: each Efekt draws its own shape on the player\'s bites, small and big (Klasyczny none, Pikselowy Wybuch pixel, Neonowa Róża petal, Fioletowa Szczelina rift, Pryzmat prism)', shapesOk && Object.entries(want).every(([id, sh]) => r[id].bigShapes.includes(sh)), JSON.stringify(Object.fromEntries(Object.entries(r).map(([k, v]) => [k, [v.smallShapes, v.bigShapes]])))));
+  out.push(report('E1 FN: each Efekt draws its own shape on the player\'s bites, small and big (Klasyczny none, Pikselowy Wybuch pixel, Neonowa Róża petal, Szczelina rift, Pryzmat prism)', shapesOk && Object.entries(want).every(([id, sh]) => r[id].bigShapes.includes(sh)), JSON.stringify(Object.fromEntries(Object.entries(r).map(([k, v]) => [k, [v.smallShapes, v.bigShapes]])))));
   out.push(report('E2 FN: a small bite spawns no more than Klasyczny\'s 6 particles for every Efekt (light); a big bite shows more; the cap holds', Object.values(r).every(v => v.smallParts <= 6 && v.cap) && Object.values(r).every(v => v.bigParts > v.smallParts), JSON.stringify(Object.fromEntries(Object.entries(r).map(([k, v]) => [k, [v.smallParts, v.bigParts]])))));
   out.push(report('E4 FN: a bite with any Efekt draws exactly as many Math.random numbers as with Klasyczny (a cosmetic never shifts the round\'s random stream)', Object.values(r).every(v => v.draws === c.draws) && c.draws > 0, JSON.stringify(Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v.draws])))));
   out.push(report('E3 FN: eat time and points are the same for every Efekt as for Klasyczny (small and big bite)', Object.values(r).every(v => v.smallFrames === c.smallFrames && v.bigFrames === c.bigFrames && v.smallPts === c.smallPts && v.bigPts === c.bigPts), JSON.stringify(Object.fromEntries(Object.entries(r).map(([k, v]) => [k, [v.smallFrames, v.bigFrames, v.smallPts, v.bigPts]])))));
@@ -170,8 +170,8 @@ async function finishChecks(url) {
     window.__uc.clockOff();
     return res;
   });
-  const palette = ['#50F0FA', '#EFCB63', '#46D99A', '#FF54AD', '#9875FF'];
-  out.push(report('F1 FN: every Finisz shows "WIELKI FINISZ!" at 12 s left for 1.6 s, priority 3 (unchanged), with its decoration (Klasyczny none, Fala wave, Złoty Szczyt peaks, Zielona Burza storm, Pryzmat prism)',
+  const palette = ['#37DCEB', '#50F0FA', '#EFCB63', '#46D99A', '#FF54AD', '#9875FF'];
+  out.push(report('F1 FN: every Finisz shows "WIELKI FINISZ!" at 12 s left for 1.6 s, priority 3 (unchanged), with its decoration (Klasyczny none, Fala wave, Szczyt peaks, Burza storm, Pryzmat prism)',
     Object.values(r).every(v => !v.before && v.at && v.life === 1.6 && v.prio === 3) && r.classic.deco === null && r.fala.deco === 'wave' && r.zloty_szczyt.deco === 'peak' && r.zielona_burza.deco === 'storm' && r.pryzmat.deco === 'prism', JSON.stringify(r)));
   out.push(report('F2 FN: every Finisz color is from the palette (Pryzmat #ff00ea -> #FF54AD)', Object.values(r).every(v => palette.includes(v.color)), JSON.stringify(Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v.color])))));
   out.push(report('F no page errors', g.errors.length === 0, g.errors.slice(0, 2).join(' | ')));
@@ -212,7 +212,7 @@ async function warsztatChecks(url) {
     const after = await p.evaluate(() => ({ stored: localStorage.getItem('vectorHoleSave_v1'), worn: [window.game.save.auras.selected, window.game.save.effects.selected, window.game.save.overdriveSkins.selected] }));
     const want = lang === 'en-US'
       ? { aura: [null, /TRAIL/], effect: [null, /EFFECT/], overdriveSkin: [null, /FINALE/] }
-      : { aura: ['Żar', /^SMUGA · /], effect: ['Pikselowy Wybuch', /^EFEKT POCHŁANIANIA · /], overdriveSkin: ['Zielona Burza', /^FINISZ · /] };
+      : { aura: ['Żar', /^SMUGA · /], effect: ['Pikselowy Wybuch', /^EFEKT POCHŁANIANIA · /], overdriveSkin: ['Burza', /^FINISZ · /] };
     const ok = ['aura', 'effect', 'overdriveSkin'].every(c => (!want[c][0] || seen[c].name === want[c][0]) && want[c][1].test(seen[c].label) && seen[c].value.length > 8 && seen[c].value !== '—' && !seen[c].clipped && seen[c].cat === c);
     out.push(report(`W1 DOM ${vp}${lang === 'en-US' ? ' EN' : ''}: the showroom card follows the open tab -- the worn Smuga / Efekt / Finisz by name, its category and one line on what it does (not the vortex's), nothing cut off`, ok, JSON.stringify(seen)));
     out.push(report(`W2 DOM ${vp}: each preview runs the round's code -- Smuga drives with its trail points, Efekt has its bite particles, all animate`, seen.aura.trail >= 6 && seen.effect.parts > 0 && seen.aura.animates && seen.effect.animates && seen.overdriveSkin.animates, JSON.stringify({ aura: seen.aura.trail, parts: seen.effect.parts, anim: [seen.aura.animates, seen.effect.animates, seen.overdriveSkin.animates] })));
@@ -275,7 +275,7 @@ async function switchChecks(url) {
     await p.click('#effectGrid .skin-card[data-item="violet_rift"]');
     await p.waitForTimeout(120);
     const b = await fxShapes(p);
-    out.push(report(`S1 DOM ${tag}: Pikselowy Wybuch -> Pryzmat -> Fioletowa Szczelina by real clicks -- each preview shows the new Efekt at once (before its next bite), no particle of the previous one`,
+    out.push(report(`S1 DOM ${tag}: Pikselowy Wybuch -> Pryzmat -> Szczelina by real clicks -- each preview shows the new Efekt at once (before its next bite), no particle of the previous one`,
       before.shapes.join() === 'pixel' && a.n > 0 && a.shapes.join() === 'prism' && b.n > 0 && b.shapes.join() === 'rift', JSON.stringify({ before, a, b })));
     // Look at an Efekt not owned, then NIE TERAZ: back to the worn one at once; nothing spent or put on.
     await sync();
@@ -287,7 +287,7 @@ async function switchChecks(url) {
     const back = await fxShapes(p);
     const st = await p.evaluate(() => ({ sel: window.game.save.effects.selected, owned: window.game.save.effects.owned.join(), wallet: [window.game.save.coins, window.game.save.prisms],
       stored: JSON.parse(localStorage.getItem('vectorHoleSave_v1')).effects }));
-    out.push(report(`S2 DOM ${tag}: previewing Neonowa Róża (not owned) shows petals at once; NIE TERAZ brings the worn Fioletowa Szczelina back at once; nothing spent, nothing put on`,
+    out.push(report(`S2 DOM ${tag}: previewing Neonowa Róża (not owned) shows petals at once; NIE TERAZ brings the worn Szczelina back at once; nothing spent, nothing put on`,
       look.n > 0 && look.shapes.join() === 'petal' && back.n > 0 && back.shapes.join() === 'rift' && st.sel === 'violet_rift' && !st.owned.includes('neon_rose') && st.wallet.join() === wallet0.join() && st.stored.selected === 'violet_rift' && !st.stored.owned.includes('neon_rose'),
       JSON.stringify({ look, back, st, wallet0 })));
     // Away to another tab and back to Efekt: still the worn Efekt.
@@ -296,7 +296,7 @@ async function switchChecks(url) {
     await p.click('#tabEffects');
     await p.waitForTimeout(150);
     const ret = await fxShapes(p);
-    out.push(report(`S3 DOM ${tag}: back on the Efekt tab the preview shows the worn Efekt (Fioletowa Szczelina)`, ret.n > 0 && ret.shapes.join() === 'rift', JSON.stringify(ret)));
+    out.push(report(`S3 DOM ${tag}: back on the Efekt tab the preview shows the worn Efekt (Szczelina)`, ret.n > 0 && ret.shapes.join() === 'rift', JSON.stringify(ret)));
     out.push(report(`S ${tag}: no page errors`, g.errors.length === 0, g.errors.slice(0, 2).join(' | ')));
     await g.browser.close();
   }

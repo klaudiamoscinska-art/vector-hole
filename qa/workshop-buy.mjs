@@ -38,7 +38,7 @@ const openOn = async (url, w, h, kind, { dpr = null, locale = 'pl-PL', prisms = 
   return g;
 };
 
-// Finisz has one of each: Fala (reward), Zielona Burza 40 ◆ (buy with 59, short with 5).
+// Finisz has one of each: Fala (reward), Burza 40 ◆ (buy with 59, short with 5).
 const LOOK = async (p, state) => {
   await p.evaluate((st) => {
     const gm = window.game;
@@ -260,11 +260,11 @@ async function behaviourChecks(url) {
     return o;
   });
   out.push(allOf('Warsztat: looking at an item spends nothing, the worn item keeps its mark', {
-    'nothing spent': r.look.wallet, 'not owned': !r.look.owned, 'preview shows it': r.look.pending === 'zielona_burza' && r.look.name === 'Zielona Burza',
+    'nothing spent': r.look.wallet, 'not owned': !r.look.owned, 'preview shows it': r.look.pending === 'zielona_burza' && r.look.name === 'Burza',
     'its card is marked': r.look.marked, 'still wearing the old one': r.look.wornKept && r.look.wornMark
   }, JSON.stringify(r.look)));
   out.push(allOf('Warsztat: another card replaces the look (preview, card mark, price)', {
-    'preview': r.swap.pending === 'zloty_szczyt' && r.swap.name === 'Złoty Szczyt' && r.swap.focus === 'zloty_szczyt',
+    'preview': r.swap.pending === 'zloty_szczyt' && r.swap.name === 'Szczyt' && r.swap.focus === 'zloty_szczyt',
     'card marks': !r.swap.oldMark && r.swap.newMark, 'price': /KUP I ZAŁÓŻ · 25 ◆/.test(r.swap.label)
   }, JSON.stringify(r.swap)));
   out.push(allOf('Warsztat: NIE TERAZ, Escape, a tab change and a card in another category all go back to what is worn', {
