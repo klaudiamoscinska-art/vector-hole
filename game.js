@@ -7349,7 +7349,7 @@ const OBJECT_RASTER = {
     this.imgs[q][kind] = im;
     im.onerror = () => { im.failed = true; };
     // the set just switched to is whole: the set it replaced is dropped (only one is held when nothing is changing)
-    im.onload = () => this.settle();
+    im.onload = () => { this.settle(); objectContrastQueue(im, kind); };   // GG-OBJ-CONTRAST-01: its outlined copies, off the frame
     im.src = OBJECT_RASTER_SRC[q][kind];
     return im;
   },
@@ -7382,6 +7382,195 @@ const OBJECT_RASTER = {
     if (q && Object.keys(OBJECT_RASTER_META).every((k) => this.imgs[q][k] && this.ready(this.imgs[q][k]))) this.imgs[q === 3 ? 2 : 3] = {};
   }
 };
+
+/** GG-OBJ-CONTRAST-01: the Arena objects stand off the painted lots -- a look only (no rule, radius, spawn, RNG or save is touched).
+ *  (T) floorDim / floorDesat: every painted Arena lot texture (PM, TG, PS, PI, GG, RM) is toned toward the night ink and partly
+ *      desaturated once, when CityFloor paints its chunk (two fills over the lot, kept in the chunk cache: nothing per frame).
+ *  (O) edgeDark / edgeLight: each object bitmap gets a dark outline hugging its silhouette and, outside it, a thin light rim in its
+ *      class color lifted toward white (lightMix) -- the class hue stays, the luminance carries it over a lot of the same color.
+ *      Widths are in "units" of 0.55 + 0.012 r world units (a bigger kind is seen at a smaller zoom), built once per bitmap and mode
+ *      into a cropped copy that is drawn INSTEAD of the bitmap (objectContrastCopy()): 0 extra drawImage per object. The copies are
+ *      made after the bitmap decoded, in timer slices of ~4 ms (never inside a frame); until then the bitmap is drawn as it is.
+ *  (J) the light rim is the "you can eat this" mark: an object the player's vortex may eat now (Game.holeCanEat(), the eat gate itself,
+ *      SZAŁ included) is drawn with the full rim, a locked one with the dark outline only (its rim x bigLight).
+ *  One variant is used: `srednio` in production. The other two exist for the owner's choice (qa/objcontrast1.mjs) and are picked only on
+ *  a loopback QA server with ?objContrast=<name> (devIsLoopback(): never true on the deployed game, so no player switch exists). */
+const OBJECT_CONTRAST_VARIANTS = {
+  delikatnie: { floorDim: 0.16, floorDesat: 0.22, edgeDark: 1.2, edgeDarkAlpha: 0.78, edgeLight: 0.8, edgeLightAlpha: 0.75, lightMix: 0.45, bigLight: 0 },
+  srednio: { floorDim: 0.28, floorDesat: 0.38, edgeDark: 1.6, edgeDarkAlpha: 0.88, edgeLight: 1.05, edgeLightAlpha: 0.9, lightMix: 0.55, bigLight: 0 },
+  mocno: { floorDim: 0.42, floorDesat: 0.55, edgeDark: 2.1, edgeDarkAlpha: 0.95, edgeLight: 1.35, edgeLightAlpha: 1, lightMix: 0.62, bigLight: 0 }
+};
+const OBJECT_CONTRAST_NAME = (() => {
+  try {
+    if (typeof location !== 'undefined' && devIsLoopback()) {
+      const v = new URLSearchParams(location.search).get('objContrast');
+      if (v && Object.prototype.hasOwnProperty.call(OBJECT_CONTRAST_VARIANTS, v)) return v;
+    }
+  } catch (e) { /* no location: the default */ }
+  return 'srednio';
+})();
+const OBJECT_CONTRAST = OBJECT_CONTRAST_VARIANTS[OBJECT_CONTRAST_NAME];
+/** One-time cost, read by qa/objcontrast1.mjs: bitmaps outlined, ms of work spent on them, the most one bitmap took, the longest single
+ *  slice of work (the main thread is never held longer), bytes of the copies made (a dropped bitmap set takes its copies with it). */
+const OBJECT_CONTRAST_STATS = { builds: 0, ms: 0, maxMs: 0, maxSlice: 0, bytes: 0 };
+const OBJECT_CONTRAST_SLICE = 4;   // ms of outline work per timer tick
+const OBJECT_CONTRAST_INK = [4, 8, 14];   // the night ink of the lot toning (toned() / TONE_INK)
+/** kind -> its class color (TIERS), the light rim's hue. */
+const OBJECT_KIND_COLOR = (() => {
+  const m = {};
+  for (const t of Object.values(TIERS)) for (const k of t.subtypes) m[k] = t.color;
+  return m;
+})();
+/** The outlined copies of an object bitmap ({ eat, big }: with / without the light rim) are made once per Image, after it decoded, off
+ *  the frame, in slices of OBJECT_CONTRAST_SLICE ms per timer tick (queued by OBJECT_RASTER.load()'s onload, or by the first draw that
+ *  asks). Until they exist the bitmap is drawn as it is. They live on the Image (a dropped bitmap set drops them). */
+const OBJECT_CONTRAST_QUEUE = [];
+let objectContrastTimer = 0;
+function objectContrastQueue(img, kind) {
+  if (img.ggContrast || img.ggContrastQueued || !OBJECT_RASTER_META[kind] || typeof document === 'undefined') return;
+  img.ggContrastQueued = true;
+  const go = (pic) => {
+    OBJECT_CONTRAST_QUEUE.push([img, kind, null, 0, pic || img]);
+    if (!objectContrastTimer) objectContrastTimer = setTimeout(objectContrastStep, 16);
+  };
+  // the picture is decoded off the main thread first, into an ImageBitmap the work below reads (a re-decode of the Image on the
+  // first read-back measured 55 ms on one 3 px tower); closed when the copies are made
+  if (typeof createImageBitmap === 'function') createImageBitmap(img).then(go, () => go(null)); else go(null);
+}
+function objectContrastStep() {
+  objectContrastTimer = 0;
+  const job = OBJECT_CONTRAST_QUEUE[0];
+  if (job) {
+    const [img, kind] = job, t0 = performance.now();
+    if (OBJECT_RASTER.imgs[2][kind] !== img && OBJECT_RASTER.imgs[3][kind] !== img) {   // its bitmap set was dropped meanwhile: nothing to make
+      img.ggContrastQueued = false; OBJECT_CONTRAST_QUEUE.shift(); objectContrastClose(job[4]); job[2] = null;
+    } else if (!job[2]) {
+      if (OBJECT_RASTER.ready(img)) job[2] = objectContrastWork(img, kind, job[4]);
+      else { img.ggContrastQueued = false; OBJECT_CONTRAST_QUEUE.shift(); objectContrastClose(job[4]); }   // not decoded (yet): the next draw asks again
+    }
+    if (job[2]) {
+      let r = null;
+      try { do r = job[2].next(); while (!r.done && performance.now() - t0 < OBJECT_CONTRAST_SLICE); } catch (e) { r = { done: true, value: { eat: null, big: null } }; }   // a lost image: as it is
+      const dt = performance.now() - t0;
+      job[3] = (job[3] || 0) + dt;
+      OBJECT_CONTRAST_STATS.ms += dt; OBJECT_CONTRAST_STATS.maxSlice = Math.max(OBJECT_CONTRAST_STATS.maxSlice, dt);
+      if (r.done) {
+        img.ggContrast = r.value;
+        objectContrastClose(job[4]);
+        OBJECT_CONTRAST_STATS.builds++; OBJECT_CONTRAST_STATS.maxMs = Math.max(OBJECT_CONTRAST_STATS.maxMs, job[3]);
+        OBJECT_CONTRAST_QUEUE.shift();
+      }
+    }
+  }
+  if (OBJECT_CONTRAST_QUEUE.length) objectContrastTimer = setTimeout(objectContrastStep, 16);
+  else for (const k in OBJECT_CONTRAST_SCRATCH) delete OBJECT_CONTRAST_SCRATCH[k];   // nothing left to outline: the work buffers go
+}
+/** { cv, x, y, w } for the mode (cv = the cropped copy, x / y = its place in the bitmap's pixels, w = the bitmap's width) or null. */
+function objectContrastCopy(img, kind, edible) {
+  const st = img.ggContrast;
+  if (st) return edible ? st.eat : st.big;
+  objectContrastQueue(img, kind);
+  return null;
+}
+/** Work buffers shared by the outline builds of one queue run (one build at a time), dropped when the queue is empty. */
+const OBJECT_CONTRAST_SCRATCH = {};
+function objectContrastScratch(name, Type, n) {
+  let b = OBJECT_CONTRAST_SCRATCH[name];
+  if (!b || b.length < n) b = OBJECT_CONTRAST_SCRATCH[name] = new Type(n);
+  return b;
+}
+/** Exact squared distance transform of one line (Felzenszwalb & Huttenlocher): f in, d out, v / z scratch. */
+function edt1(f, n, d, v, z) {
+  let k = 0;
+  v[0] = 0; z[0] = -1e20; z[1] = 1e20;
+  for (let q = 1; q < n; q++) {
+    let r = v[k], s = ((f[q] + q * q) - (f[r] + r * r)) / (2 * q - 2 * r);
+    while (s <= z[k]) { k--; r = v[k]; s = ((f[q] + q * q) - (f[r] + r * r)) / (2 * q - 2 * r); }
+    k++; v[k] = q; z[k] = s; z[k + 1] = 1e20;
+  }
+  k = 0;
+  for (let q = 0; q < n; q++) { while (z[k + 1] < q) k++; const r = v[k]; d[q] = (q - r) * (q - r) + f[r]; }
+}
+function objectContrastClose(pic) { if (pic && typeof pic.close === 'function') pic.close(); }
+/** Both copies of one bitmap from one read of its pixels: the silhouette (alpha >= TH), its exact distance field over the cropped box,
+ *  then per mode an outline image (dark band, then the light band for `eat`) with the bitmap drawn over it pixel for pixel. A generator:
+ *  objectContrastStep() runs it in slices. */
+function* objectContrastWork(img, kind, pic = img) {
+  const C = OBJECT_CONTRAST, meta = OBJECT_RASTER_META[kind];
+  const W = img.naturalWidth, H = img.naturalHeight, q = W / (2 * meta.half);   // bitmap px per world unit (2 / 3)
+  const unit = (0.55 + 0.012 * meta.r) * q, D = C.edgeDark * unit, L = C.edgeLight * unit, R = Math.ceil(D + L + 1.5);
+  const src = document.createElement('canvas'); src.width = W; src.height = H;
+  const sc = src.getContext('2d', { willReadFrequently: true });
+  sc.drawImage(pic, 0, 0);
+  yield;
+  const a = objectContrastScratch('alpha', Uint8Array, W * H);   // the alpha channel only, read in bands of 96 rows
+  const TH = 110;                            // the silhouette: alpha >= 0.43 (the soft edge and faint glow stay outside it)
+  let x0 = W, y0 = H, x1 = -1, y1 = -1;
+  for (let b = 0; b < H; b += 96) {
+    const bh = Math.min(96, H - b), px = sc.getImageData(0, b, W, bh).data;
+    for (let y = b; y < b + bh; y++) {
+      for (let x = 0, i = (y - b) * W * 4 + 3, j = y * W; x < W; x++, i += 4, j++) {
+        const al = a[j] = px[i];
+        if (al > 0) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      }
+    }
+    yield;
+  }
+  src.width = src.height = 0;
+  if (x1 < 0) return { eat: null, big: null };
+  x0 = Math.max(0, x0 - R); y0 = Math.max(0, y0 - R); x1 = Math.min(W - 1, x1 + R); y1 = Math.min(H - 1, y1 + R);
+  const cw = x1 - x0 + 1, ch = y1 - y0 + 1, n = cw * ch, F = 1e12;
+  const g = objectContrastScratch('dist', Float32Array, n), m = Math.max(cw, ch), f = new Float64Array(m), d = new Float64Array(m), v = new Int32Array(m), z = new Float64Array(m + 1);
+  for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) g[y * cw + x] = a[(y + y0) * W + x + x0] >= TH ? 0 : F;
+  yield;
+  for (let x = 0; x < cw; x++) {
+    for (let y = 0; y < ch; y++) f[y] = g[y * cw + x];
+    edt1(f, ch, d, v, z);
+    for (let y = 0; y < ch; y++) g[y * cw + x] = d[y];
+    if (!(x & 63)) yield;
+  }
+  for (let y = 0; y < ch; y++) {
+    const o = y * cw;
+    for (let x = 0; x < cw; x++) f[x] = g[o + x];
+    edt1(f, cw, d, v, z);
+    for (let x = 0; x < cw; x++) g[o + x] = d[x];
+    if (!(y & 63)) yield;
+  }
+  const lc = hexToRgb(OBJECT_KIND_COLOR[kind] || '#DCE6F0').map(c => c + (255 - c) * C.lightMix), [ir, ig, ib] = OBJECT_CONTRAST_INK;
+  const out = {};
+  for (const mode of ['eat', 'big']) {
+    const aD = C.edgeDarkAlpha, aL = C.edgeLightAlpha * (mode === 'eat' ? 1 : C.bigLight), reach = D + (aL > 0 ? L : 0) + 0.5, reach2 = (reach + 0.5) * (reach + 0.5);
+    const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
+    const c = cv.getContext('2d'), id = c.createImageData(cw, ch), o = id.data;
+    for (let i = 0; i < n; i++) {
+      const sq = g[i];
+      if (!(i & 65535)) yield;
+      if (sq === 0 || sq > reach2) continue;
+      const e = Math.sqrt(sq) - 0.5;         // distance from the silhouette's edge (its edge pixels' centres are 0.5 px inside)
+      if (e > reach) continue;
+      const cd = clamp(D + 0.5 - e, 0, 1), cl = aL > 0 ? clamp(D + L + 0.5 - e, 0, 1) - cd : 0;
+      const wd = cd * aD, wl = cl * aL, al = wd + wl;
+      if (al <= 0) continue;
+      const p = i * 4;
+      o[p] = (ir * wd + lc[0] * wl) / al; o[p + 1] = (ig * wd + lc[1] * wl) / al; o[p + 2] = (ib * wd + lc[2] * wl) / al; o[p + 3] = Math.min(1, al) * 255;
+    }
+    yield;
+    c.putImageData(id, 0, 0);
+    c.drawImage(pic, -x0, -y0);              // the bitmap over its outline, pixel for pixel
+    out[mode] = { cv, x: x0, y: y0, w: W };
+    OBJECT_CONTRAST_STATS.bytes += n * 4;
+    yield;
+  }
+  return out;
+}
+/** Draws the object bitmap `bmp` (OBJECT_RASTER.get()) centred on the origin, as its outlined copy when `edible` is a boolean
+ *  (WorldObject / the swallowed body) and the copy is made, else as it is. One drawImage either way. */
+function drawObjectBitmap(ctx, bmp, kind, edible) {
+  const oc = edible === undefined ? null : objectContrastCopy(bmp.img, kind, edible);
+  if (!oc) { ctx.drawImage(bmp.img, -bmp.half, -bmp.half, bmp.half * 2, bmp.half * 2); return; }
+  const s = bmp.half * 2 / oc.w;
+  ctx.drawImage(oc.cv, -bmp.half + oc.x * s, -bmp.half + oc.y * s, oc.cv.width * s, oc.cv.height * s);
+}
 
 /** GG-OBJECTS-RASTER-02 VISUAL-FIX-01: what ties a bitmap object to the ground and names its class -- the equivalent of the vector
  *  look's `K.base()` (soft contact shadow lower right and, for T2+, a thin tier ring in the class color), drawn UNDER the bitmap. The vector look's extra pool of class light is left out: it costs fill rate on the big kinds and the ring names the class.
@@ -7478,14 +7667,14 @@ function t1Entry(kind, color, r) {
   if (!e.d || q > 1.03 || q < 0.971) { e.d = dens; t1Ground(e, kind, color, r, dens); e.builds++; }
   return e;
 }
-function drawT1Raster(ctx, kind, color, r, bmp, t, seed) {
+function drawT1Raster(ctx, kind, color, r, bmp, t, seed, edible) {
   if (OBJECT_RASTER_BASE[kind]) {   // (no base entry = no ground, as drawObjectRasterBase())
     const e = t1Entry(kind, color, r), p = 0.5 + 0.5 * Math.sin(t * 3 + seed * 1.7), a = ctx.globalAlpha, gs = 0.97 + 0.09 * p;
     ctx.globalAlpha = a * (0.5 + 0.5 * p);
     ctx.drawImage(e.ground, e.gx - e.bx * gs, e.gy - e.by * gs, e.bx * 2 * gs, e.by * 2 * gs);
     ctx.globalAlpha = a;
   }
-  ctx.drawImage(bmp.img, -bmp.half, -bmp.half, bmp.half * 2, bmp.half * 2);
+  drawObjectBitmap(ctx, bmp, kind, edible);   // GG-OBJ-CONTRAST-01: the silhouette outline; the ground ring above stays the base's own mark
 }
 
 /** Cached offscreen sprite for one object kind/color/radius (+ variant). */
@@ -7634,10 +7823,10 @@ function drawObjectArt(ctx, kind, color, r, t, seed, opts = {}) {
     ctx.save();
     ctx.translate(0, bob);
     ctx.scale(breathe, breathe);
-    if (t1) drawT1Raster(ctx, kind, color, r, bmp, t, seed);
+    if (t1) drawT1Raster(ctx, kind, color, r, bmp, t, seed, opts.edible);
     else {
       drawObjectRasterBase(ctx, kind, color, r);
-      ctx.drawImage(bmp.img, -bmp.half, -bmp.half, bmp.half * 2, bmp.half * 2);
+      drawObjectBitmap(ctx, bmp, kind, opts.edible);   // GG-OBJ-CONTRAST-01: outlined copy when opts.edible is given
     }
     if (opts.live !== false) drawObjectLive(ctx, kind, color, r, t, seed, true);
     ctx.restore();
@@ -12258,6 +12447,15 @@ const CITY_ART = (() => {
         c.drawImage(pm, il * w, it * h, (1 - il - ir) * w, (1 - it - ib) * h, lx, ly, ls, ls);
       } else if (pm) c.drawImage(pm, lx, ly, ls, ls);
       else (LOTS[d] || LOTS.plac)[variant](c, lx, ly, ls, K, lotRng);
+      if (pm) {
+        // GG-OBJ-CONTRAST-01 (T): the painted lot steps back from the objects -- partly desaturated (a gray 'saturation' fill keeps
+        // each pixel's luminance) and toned toward the night ink, once per chunk paint (the chunk cache keeps it; nothing per frame).
+        // The vector fallback is already toned by toned(); sidewalk, curb, roads, lamps and the district sign are outside this.
+        const oc = OBJECT_CONTRAST;
+        if (oc.floorDesat > 0) { c.globalCompositeOperation = 'saturation'; c.fillStyle = `rgba(128, 128, 128, ${oc.floorDesat})`; c.fillRect(lx, ly, ls, ls); }
+        c.globalCompositeOperation = 'source-over';
+        if (oc.floorDim > 0) { c.fillStyle = `rgba(${OBJECT_CONTRAST_INK.join(', ')}, ${oc.floorDim})`; c.fillRect(lx, ly, ls, ls); }
+      }
     } finally { tone = (v) => v; }
     const sign = !theme && citySignCells()[`${i},${j}`];
     if (sign && sign !== 'rdzen') {
@@ -13053,7 +13251,8 @@ class WorldObject {
   /** highlight (0..1): "you're close to being able to eat this" breathing
    *  rim, drawn only for objects near the player's eat threshold so tiny
    *  trivially-eatable objects stay visually quiet (GDD 5.4). */
-  draw(ctx, highlight) {
+  draw(ctx, highlight, edible) {
+    // GG-OBJ-CONTRAST-01: `edible` = Game.holeCanEat(player, this) (Arena render): the bitmap's outlined copy with or without its light rim.
     // While swallowed, the eater draws this object inside its vortex
     // (drawSwallowed()); out here only the part over the rim fades away.
     const scale = this.eating ? 1 - this.eatT * 0.35 : 1;
@@ -13068,12 +13267,14 @@ class WorldObject {
       ctx.globalAlpha = a;
       if (look) applySwallowLook(ctx, look);
       else { ctx.translate(this.x, this.y); ctx.scale(scale, scale); }
-      drawObjectArt(ctx, this.subtype, this.color, this.radius, performance.now() / 1000, this.swSeed || 0, { live: false, raster: true });
+      drawObjectArt(ctx, this.subtype, this.color, this.radius, performance.now() / 1000, this.swSeed || 0, { live: false, raster: true, edible });
       ctx.restore();
       return;
     }
 
-    if (highlight > 0 && !this.eating) {
+    // GG-OBJ-CONTRAST-01: a bitmap object says "edible" with its light rim, so the breathing ring stays only on the vector look
+    // (gfx 0, a bitmap not decoded yet / failed) -- one mark per object, not two.
+    if (highlight > 0 && !this.eating && !OBJECT_RASTER.get(this.subtype, this.radius)) {
       const breathe = 0.5 + 0.5 * Math.sin(performance.now() / 260);
       ctx.save();
       ctx.globalAlpha = highlight * (0.35 + 0.35 * breathe);
@@ -13094,7 +13295,7 @@ class WorldObject {
       ctx.scale(1 - this.spawnFlash * 0.6, 1 - this.spawnFlash * 0.6);
     }
     if (this.tier === 'golden') drawGoldenRays(ctx, this.radius, performance.now() / 1000);
-    drawObjectArt(ctx, this.subtype, this.color, this.radius, performance.now() / 1000, artSeed(this.x, this.y), { raster: true });
+    drawObjectArt(ctx, this.subtype, this.color, this.radius, performance.now() / 1000, artSeed(this.x, this.y), { raster: true, edible });
     ctx.restore();
   }
 }
@@ -23153,7 +23354,7 @@ class Game {
 
     this.drawCityFloor(ctx, time);
     const vis = this.visibleByDrawOrder(this.objects);
-    for (const obj of vis) obj.draw(ctx, this.canEatHighlight(obj));
+    for (const obj of vis) obj.draw(ctx, this.canEatHighlight(obj), this.holeCanEat(this.player, obj));   // GG-OBJ-CONTRAST-01: the player's eat gate
     vis.length = 0;
     this.drawDangerHalos(ctx);
     this.drawPreyRings(ctx);
@@ -23392,7 +23593,7 @@ class Game {
       ctx.beginPath(); ctx.arc(0, 0, r * 1.02, 0, Math.PI * 2); ctx.stroke();
       ctx.setLineDash([]);
     } else if (o instanceof WorldObject) {
-      drawObjectArt(ctx, o.subtype, o.color, o.radius, t, o.swSeed || 0, { live: false, raster: true });
+      drawObjectArt(ctx, o.subtype, o.color, o.radius, t, o.swSeed || 0, { live: false, raster: true, edible: this.player ? this.holeCanEat(this.player, o) : true });
     } else {
       const art = o.artKind();
       if (art) drawObjectArt(ctx, art, SIZE_TIER_COLORS[o.stats.minTier], o.radius, t, artSeed(o.x, o.y), { live: false, variant: o.glyph === 'konwoj' ? 'konwoj' : undefined });
