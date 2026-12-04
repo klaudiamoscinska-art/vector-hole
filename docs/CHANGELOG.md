@@ -4,6 +4,13 @@ Zwięzła historia. Aktualny opis gry: `docs/GAME_DESIGN.md`.
 Starsze, szczegółowe plany wersji (v2–v12) zostały usunięte w v13 —
 są w historii gita (`git log -- docs/`).
 
+## GG-OBJ-CONTRAST-01 — obiekty Areny odcinają się od malowanych działek (lokalnie, runda 1: trzy warianty do wyboru; tylko wygląd; zapis nadal v13; zasady jedzenia, tiery, promienie, spawn, RNG, ekonomia bez zmian)
+- `game.js`: `OBJECT_CONTRAST` + `OBJECT_CONTRAST_VARIANTS` (delikatnie / srednio / mocno; w grze srednio, inny tylko na lokalnym serwerze QA przez `?objContrast=`).
+- (T) malowane działki Areny (6 stref) przygaszone i częściowo odbarwione raz przy malowaniu kawałka podłogi (`paintCityChunk()`); 0 przemalowań na nieruchomych klatkach, bez dodatkowej pamięci.
+- (O) bitmapy obiektów: ciemny kontur + jasny rant w kolorze klasy; dwie przycięte kopie na bitmapę liczone raz po zdekodowaniu, w kawałkach ≤ ~4 ms poza klatką (`objectContrastQueue()`, `edt1()`), rysowane zamiast bitmapy (0 dodatkowych drawImage).
+- (J) jadalne (`holeCanEat()` gracza) z jasnym rantem, za duże z samym konturem; pulsujący pierścień „mogę zjeść” tylko na wyglądzie wektorowym; plakietka blokady bez zmian.
+- Testy: nowy `qa/objcontrast1.mjs` (zrzuty baza vs warianty, kontrast krawędzi, przemalowania, pamięć i czas kopii).
+
 ## GG-FX-RASTER-01 — malowane smugi, efekty pochłaniania i ozdoby Finiszu (lokalnie; tylko wygląd; zapis nadal v13; ceny, odblokowania, id, liczba, prędkość, życie i losowość cząstek, punkty śladu oraz czas i treść banera bez zmian)
 - Grafika: generated in ChatGPT (2026-12-03) from the owner's prompt — pięć arkuszy RGBA 1536×1024 i osobny płatek Neonowej Róży 1254×1254 (SHA-256 w narzędziu).
 - `tools/build-fx-raster.mjs --sheets=DIR [--check]` (dev-only) → `fx-raster.js` (22 bitmapy WebP jako `data:`, ok. 167 KB, próg 300 KB): zeruje resztki pod progiem alfy, sprowadza barwy do palety z zachowaniem jasności, przycina i wygasza brzegi.

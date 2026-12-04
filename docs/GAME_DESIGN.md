@@ -237,11 +237,21 @@ ma od v22 — kolejne rundy i próby misji startują od razu).
   (`Game.lockBadgePlacements()`): nad obrazem, a gdy tam nie wolno — pod nim, potem obok (od strony z dala od wiru); nigdy na
   narysowanym wirze, panelu HUD, minimapie, obrazie innego oznaczonego obiektu ani innej plakietce, zawsze w bezpiecznym obszarze
   ekranu; brak miejsca = brak plakietki w tej klatce (napis „ZA DUŻE” i tak pojawi się przy kontakcie). Jadalny obiekt nie ma
-  plakietki, ma pierścień. Obejmuje też mały portal T4 (Burza portali). Plakietka to jedna płócienna kopia na tier w cache,
+  plakietki, ma pierścień (od GG-OBJ-CONTRAST-01 na bitmapach: jasny rant). Obejmuje też mały portal T4 (Burza portali). Plakietka to jedna płócienna kopia na tier w cache,
   jedno `drawImage`. Tylko Arena/Wyzwanie dnia (`render()`; Kampania ma własny renderer).
   Zasięg jedzenia (poza fragmentem T1 gracza — patrz V2g niżej), progi, hitboxy, wygląd T1, Złoty Rdzeń, Kampania, menu bez zmian. Reguła spawnu „obraz nie na obrazie” liczy obraz
   w nowej skali (RNG, liczba i rodzaje obiektów, promienie bez zmian). Wariant A (obraz = 0,88 wiru przy progu, ×1,21–2,0)
   odrzucony: obrazy daleko poza hitboxem i +38% czasu klatki w gęstej scenie telefonu.
+- **Kontrast obiektów Areny (GG-OBJ-CONTRAST-01, tylko wygląd; Arena i Wyzwanie dnia):** malowane działki były jasne i w tych
+  samych neonach co obiekty (różowa skrzynia znikała na różowej działce). (T) Każda malowana działka Areny (Plac, Dachy, Port, Park,
+  Galeria, Rdzeń) jest przy malowaniu kawałka podłogi raz przygaszona ku nocnemu granatowi i częściowo odbarwiona (jasność pikseli
+  zostaje); jezdnie, chodniki, krawężniki, latarnie, napisy dzielnic i pierścienie Rdzenia bez zmian. (O) Obiekt-bitmapa ma ciemny
+  kontur przy sylwetce. (J) Obiekt, który wir gracza może zjeść teraz (ta sama bramka co jedzenie, z SZAŁEM), ma dodatkowo cienki
+  jasny rant na zewnątrz konturu — w kolorze klasy rozjaśnionym ku bieli (barwa klasy zostaje, jasność odcina go od działki w tym
+  samym kolorze); za duży — sam ciemny kontur. Rant zastępuje pulsujący pierścień „mogę zjeść” na obiektach-bitmapach (jeden znak,
+  nie dwa); pierścień zostaje na wyglądzie wektorowym (gfx 0, bitmapa jeszcze niezdekodowana). Plakietka blokady bez zmian. Siły w
+  jednej stałej `OBJECT_CONTRAST`; trzy warianty (delikatnie / średnio / mocno) do wyboru przez właścicielkę, w grze jeden (średnio),
+  bez przełącznika dla gracza. Kampania, menu, gfx 0 (obiekty wektorowe) bez zmian.
 - **Skok wzrostu i rozmiary obiektów Areny (GG-SIZE-CONSISTENCY-01, wariant B; Arena i Wyzwanie dnia):** jadalność T2–T6 to
   próg tieru, a wewnątrz tieru wir rósł ×1,31–1,67 — przez 13–84% tieru wyglądał na większy od obiektów, których jeszcze nie
   mógł zjeść (wir rysuje nieprzezroczysty dysk do 1,07 R). Teraz:
