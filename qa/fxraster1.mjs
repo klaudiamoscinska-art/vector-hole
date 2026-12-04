@@ -19,10 +19,12 @@
 //         (full Chromium, as perf1 --gpu); the software rasterizer's numbers are printed too (no gate); the load time (--base)
 //  - FX-11 Warsztat on phones (upright and on the side) and 836x470, PL and EN: no Smuga / Efekt / Finisz description is cut, full and
 //         pinned card, worn and only looked at
-//  - FX-12 big: a driven trail is seen >= 1.3 r behind the rim at every size, fades after a stop, no jumps while growing
+//  - FX-12 big: a driven trail is seen >= 1.3 r behind the rim above r 60 (gfx 2 and 0), its points stay on the floor, it fades
+//         after a stop, no jumps while growing; Żar / Zawirowanie / Zorza brighter than 238abcd; at most about half of a light floor hidden
+//  - FX-14 worst: the caches in a real round with the most colors and pictures at once -- no canvas per frame once warm
 //  - FX-13 bite: your bite in a real round after ZALOZ (Arena, mission, test mode): size, contrast, time on screen, outside the rim
 //  - FX-8 Warsztat: painted icons on both tabs, the Finisz Klasyczny one unchanged, no outside request, no errors
-// Usage: node qa/fxraster1.mjs [--base=DIR] [--only=module,color,fallback,trail,same,cache,finish,icons,vortex,big,bite,text,cost]
+// Usage: node qa/fxraster1.mjs [--base=DIR] [--only=module,color,fallback,trail,same,cache,finish,icons,vortex,big,worst,bite,text,cost]
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium, serve, openGame, veteranSave, report, ROOT, OUT, isMain, frozenDateScript, QA_RANDOM } from './lib.mjs';
@@ -43,7 +45,7 @@ function copyRoot(root, name) {
   fs.mkdirSync(dir, { recursive: true });
   for (const f of ['index.html', 'style.css', ...[...src.matchAll(/^import .* from '\.\/([\w-]+\.js)';/gm)].map(m => m[1])]) fs.copyFileSync(path.join(root, f), path.join(dir, f));
   const raster = /^const FX_RASTER = /m.test(src);
-  fs.writeFileSync(path.join(dir, 'game.js'), src + `\nconst __fx = { Hole, Particle, drawAuraTrail, drawEffectShape, drawFinishDeco, AURAS, EAT_EFFECTS, OVERDRIVE_SKINS, AURA_TRAIL, PRISM_COLORS, ${raster ? 'FX_RASTER, FX_RASTER_META, FX_RASTER_DATA, FX_STAMPS_MAX, FX_BANDS_MAX, FX_TRAIL_PICS, fxTrailLength, skinFxColor, fxItemColor, fxOne, SKINS, FX_TINTS_MAX, FX_OWN, FX_HORIZON, FX_WHITE,' : ''} };\nexport { __fx };\n`);
+  fs.writeFileSync(path.join(dir, 'game.js'), src + `\nconst __fx = { Hole, Particle, drawAuraTrail, trailTiming: typeof trailTiming === 'function' ? trailTiming : (r) => ({ life: AURA_TRAIL.life(r) }), drawEffectShape, drawFinishDeco, AURAS, EAT_EFFECTS, OVERDRIVE_SKINS, AURA_TRAIL, PRISM_COLORS, ${raster ? 'FX_RASTER, FX_RASTER_META, FX_RASTER_DATA, FX_STAMPS_MAX, FX_BANDS_MAX, FX_TRAIL_PICS, fxTrailLength, skinFxColor, fxItemColor, fxOne, SKINS, FX_TINTS_MAX, FX_OWN, FX_HORIZON, FX_WHITE,' : ''} };\nexport { __fx };\n`);
   return dir;
 }
 
@@ -665,70 +667,122 @@ async function textChecks(dir) {
   return out;
 }
 
-/** FX-12: a driven trail of a big vortex is seen behind its rim; it fades when the vortex stops, and never jumps. */
+// GG-FX-RASTER-01 round 3: what 238abcd's trails gave (FX-12 at r 18 and 60 on a dark floor: the mean light of a lit pixel)
+const TRAIL_238 = { ember: { 18: 96, 60: 88 }, vortex: { 18: 100, 60: 89 }, starter_glow: { 18: 87, 60: 77 } };   // measured with this test on 238abcd (qa/out, big-238.json)
+/** FX-12: a driven trail of a big vortex is seen behind its rim, stays on the floor, fades when the vortex stops, never jumps. */
 async function bigChecks(dir) {
   const out = [], g = await open(dir);
   const r = await g.page.evaluate(async () => {
     await fxReady(); fxStop();
-    const FLOORS = { dark: '#0A0F1E', light: '#46527E' }, res = { len: {}, strong: {}, stop: {}, grow: {}, jump: {}, errs: 0 };
+    const res = { len: {}, mean: {}, cover: {}, stop: {}, grow: {}, jump: {}, floor: {} };
     const driver = (R) => { const h = new fx.Hole('', 0, 0, true); h.radius = R; return h; };
-    const S = 384, DX = 296;   // a picture of the trail: the vortex' center at DX, its radius 60 px
-    const c = fxCanvas(S, 190);
-    const frame = (h, it, t, floor, k) => {
+    const S = 384, DX = 296, c = fxCanvas(S, 190);   // the vortex' center at DX, its radius 60 px
+    const frame = (h, it, t, floor, k, lite, pts) => {
       c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; c.globalCompositeOperation = 'source-over'; c.fillStyle = floor; c.fillRect(0, 0, S, 190);
-      const base = c.getImageData(0, 0, 1, 1).data.slice(0, 3), pts = h.sampleTrail(t).map(q => ({ ...q })), z = 60 / k;
+      const base = c.getImageData(0, 0, 1, 1).data.slice(0, 3), z = 60 / k;
       c.setTransform(z, 0, 0, z, DX - h.x * z, 95 - h.y * z);
-      fx.drawAuraTrail(c, pts, h.radius, it, t, false, '#EFCB63');
+      fx.drawAuraTrail(c, pts || h.sampleTrail(t).map(q => ({ ...q })), h.radius, it, t, lite, '#EFCB63');
       c.setTransform(1, 0, 0, 1, 0, 0);
       return [c.getImageData(0, 0, S, 190).data, base];
     };
-    // how far behind the rim (in r) the trail is seen: columns where at least 3 px differ by 18 or more, gaps under half a radius allowed
+    // how far behind the rim (in r) it is seen: columns with 3 px or more 18 above the floor, gaps under half a radius allowed
     const seen = ([d, b]) => {
-      let last = DX - 60, n = 0, sum = 0, peak = 0;
+      let last = DX - 60, sum = 0, lit = 0, n = 0;
       for (let x = DX - 61; x >= 0; x--) {
         let on = 0;
-        for (let y = 0; y < 190; y++) { const i = (y * S + x) * 4, f = Math.max(d[i] - b[0], d[i + 1] - b[1], d[i + 2] - b[2]); if (f >= 18) on++; if (f > peak) peak = f; sum += f; }
+        for (let y = 0; y < 190; y++) { const i = (y * S + x) * 4, f = Math.max(d[i] - b[0], d[i + 1] - b[1], d[i + 2] - b[2]); if (f >= 18) { on++; lit += f; n++; } sum += f; }
         if (on >= 3) last = x; else if (last - x > 30) break;
-        n++;
       }
-      return [(DX - 60 - last) / 60, sum / 1000, peak];
+      return [(DX - 60 - last) / 60, sum / 1000, n ? lit / n : 0];
     };
+    // how much of a light floor (gray 200 against gray 64) the trail hides, over the pixels it lights
+    const cover = (A, B, D) => { const v = []; for (let i = 0; i < D.length; i += 4) { if (Math.max(D[i], D[i + 1], D[i + 2]) - 10 < 18) continue; v.push(1 - Math.min(A[i] - B[i], A[i + 1] - B[i + 1], A[i + 2] - B[i + 2]) / 136); } v.sort((x, y) => x - y); return v.length ? [+(v.reduce((s, q) => s + q, 0) / v.length).toFixed(2), +v[Math.floor(v.length * 0.95)].toFixed(2)] : [0, 0]; };
     const mid = (a) => a.slice().sort((x, y) => x - y)[a.length >> 1];
-    for (const it of fx.AURAS.filter(a => a.trail)) {
+    for (const it of fx.AURAS.filter(a => a.trail)) for (const lite of [false, true]) {
+      const tag = it.id + (lite ? '/gfx0' : '');
       for (const R of [14, 18, 30, 45, 60, 100, 200, 300, 480]) {
-        const h = driver(R), lens = { dark: [], light: [] }, pw = { dark: [], light: [] }, v = h.getSpeed();
-        for (let f = 0; f < 300; f++) {
+        const h = driver(R), L = [], M = [], C = [], v = h.getSpeed(), F = Math.ceil(fx.trailTiming(R).life * 60) + 100;   // driven longer than a point lives
+        for (let f = 0; f < F; f++) {
           const t = 10 + f / 60; h.x += v / 60;
-          if (f < 200 || f % 5) { h.sampleTrail(t); continue; }
-          for (const fl of ['dark', 'light']) { const q = seen(frame(h, it, t, FLOORS[fl], R)); lens[fl].push(q[0]); pw[fl].push(q[1]); }
+          if (f < F - 100 || f % 10) { h.sampleTrail(t); continue; }
+          const pts = h.sampleTrail(t).map(q => ({ ...q })), q = seen(frame(h, it, t, '#0A0F1E', R, lite, pts)); L.push(q[0]); M.push(q[2]);
+          if (R === 60 || R === 300) C.push(cover(frame(h, it, t, '#C8C8C8', R, lite, pts)[0], frame(h, it, t, '#404040', R, lite, pts)[0], frame(h, it, t, '#0A0A0A', R, lite, pts)[0]));
         }
-        (res.len[it.id] = res.len[it.id] || {})[R] = [+mid(lens.dark).toFixed(2), +mid(lens.light).toFixed(2)];
-        (res.strong[it.id] = res.strong[it.id] || {})[R] = [+mid(pw.dark).toFixed(0), +mid(pw.light).toFixed(0)];
+        (res.len[tag] = res.len[tag] || {})[R] = +mid(L).toFixed(2);
+        (res.mean[tag] = res.mean[tag] || {})[R] = Math.round(mid(M));
+        if (C.length) (res.cover[tag] = res.cover[tag] || {})[R] = [Math.max(...C.map(q => q[0])), Math.max(...C.map(q => q[1]))];
       }
-      // stops: gone in 2.5 s; light never drops or rises by more than a quarter of the trail in one frame
+      if (lite) continue;
+      // a point stays where it was dropped while it lives (r 60 .. 480, driving on a bend)
       for (const R of [60, 200, 480]) {
-        const h = driver(R), v = h.getSpeed(), L = []; let step = 0;
-        for (let f = 0; f < 420; f++) { const t = 10 + f / 60; if (f < 240) { h.x += v / 60; h.sampleTrail(t); } else L.push(seen(frame(h, it, t, FLOORS.dark, R))[1]); }
+        const h = driver(R), v = h.getSpeed(), where = new Map(); let moved = 0, n = 0;
+        for (let f = 0; f < Math.ceil(fx.trailTiming(R).life * 60) + 300; f++) {
+          const t = 10 + f / 60, b = f / 240; h.x += Math.cos(b) * v / 60; h.y += Math.sin(b) * v / 60;
+          for (const p of h.sampleTrail(t)) { if (p.id == null) continue; const w = where.get(p.id); if (w) moved = Math.max(moved, Math.hypot(w[0] - p.x, w[1] - p.y)); else { where.set(p.id, [p.x, p.y]); n++; } }
+        }
+        (res.floor[it.id] = res.floor[it.id] || {})[R] = [+moved.toFixed(2), n];
+      }
+      // stops: gone in 2.5 s; light never drops or rises by more than 30 % of the trail in one frame
+      for (const R of [60, 200, 480]) {
+        const h = driver(R), v = h.getSpeed(), L = [], D = Math.ceil(fx.trailTiming(R).life * 60) + 60; let step = 0;
+        for (let f = 0; f < D + 180; f++) { const t = 10 + f / 60; if (f < D) { h.x += v / 60; h.sampleTrail(t); } else L.push(seen(frame(h, it, t, '#0A0F1E', R, false))[1]); }
         for (let i = 1; i < L.length; i++) step = Math.max(step, Math.abs(L[i] - L[i - 1]) / (L[0] || 1));
         (res.stop[it.id] = res.stop[it.id] || {})[R] = [+(L.findIndex(q => q < L[0] * 0.02) / 60).toFixed(2), +step.toFixed(2)];
       }
-      // grows 100 -> 160 in bites: the seen length changes smoothly; a jump (death, a new start) leaves nothing behind
+      // grows 100 -> 160 in bites: the length changes smoothly; a jump (death, a new start) leaves nothing behind
       {
         const h = driver(100), L = []; let step = 0;
-        for (let f = 0; f < 420; f++) { const t = 10 + f / 60; if (f >= 200 && f % 12 === 0 && h.radius < 160) h.radius += 5; h.x += h.getSpeed() / 60; if (f >= 190) L.push(seen(frame(h, it, t, FLOORS.dark, h.radius))[0]); else h.sampleTrail(t); }
+        for (let f = 0; f < 420; f++) { const t = 10 + f / 60; if (f >= 200 && f % 12 === 0 && h.radius < 160) h.radius += 5; h.x += h.getSpeed() / 60; if (f >= 190) L.push(seen(frame(h, it, t, '#0A0F1E', h.radius, false))[0]); else h.sampleTrail(t); }
         for (let i = 1; i < L.length; i++) step = Math.max(step, Math.abs(L[i] - L[i - 1]));
         res.grow[it.id] = [+Math.min(...L).toFixed(2), +step.toFixed(2)];
-        h.x += 2000; h.y += 900; res.jump[it.id] = +seen(frame(h, it, 10 + 421 / 60, FLOORS.dark, h.radius))[1].toFixed(1);
+        h.x += 2000; h.y += 900; res.jump[it.id] = +seen(frame(h, it, 10 + 421 / 60, '#0A0F1E', h.radius, false))[1].toFixed(1);
       }
     }
     return res;
   });
   fs.writeFileSync(path.join(DIR, 'big.json'), JSON.stringify(r, null, 1));
-  const short = (o) => JSON.stringify(o);
-  out.push(report('FX-12 straight on at its own speed a trail is seen at least 1.3 r behind the rim on a dark floor and 1.0 r on a light one (6 trails, r 14-480)', Object.keys(r.len).length === 6 && Object.values(r.len).every(a => Object.values(a).every(q => q[0] >= 1.3 && q[1] >= 1)), short(r.len)));
-  out.push(report('FX-12 a stopped vortex: the trail is gone within 2.5 s and never drops or rises by more than 30 % of itself in one frame (r 60, 200, 480)', Object.values(r.stop).every(a => Object.values(a).every(q => q[0] >= 0 && q[0] <= 2.5 && q[1] <= 0.3)), short(r.stop)));
-  out.push(report('FX-12 growing 100 -> 160 in bites the trail stays seen (>= 1 r) and its length never jumps by more than 0.6 r; after a jump nothing is left', Object.values(r.grow).every(q => q[0] >= 1 && q[1] <= 0.6) && Object.values(r.jump).every(q => q === 0), short(r.grow) + short(r.jump)));
+  const S = (o) => JSON.stringify(o), big = (o) => Object.entries(o).filter(([R]) => +R > 60);
+  out.push(report('FX-12 straight on at its own speed every trail is seen at least 1.3 r behind the rim above r 60 (r 100-480; gfx 2 and 0)', Object.keys(r.len).length === 12 && Object.values(r.len).every(a => big(a).every(([, q]) => q >= 1.3)), S(r.len)));
+  out.push(report('FX-12 a trail point stays where it was dropped while it lives (r 60, 200, 480, driving on a bend)', Object.values(r.floor).every(a => Object.values(a).every(q => q[0] <= 0.01 && q[1] > 10)), S(r.floor)));
+  out.push(report('FX-12 a stopped vortex: the trail is gone within 2.5 s and never drops or rises by more than 30 % of itself in one frame (r 60, 200, 480)', Object.values(r.stop).every(a => Object.values(a).every(q => q[0] >= 0 && q[0] <= 2.5 && q[1] <= 0.3)), S(r.stop)));
+  out.push(report('FX-12 growing 100 -> 160 in bites the trail stays seen (>= 1 r) and its length never jumps by more than 0.6 r; after a jump nothing is left', Object.values(r.grow).every(q => q[0] >= 1 && q[1] <= 0.6) && Object.values(r.jump).every(q => q === 0), S(r.grow) + S(r.jump)));
+  out.push(report('FX-12 Żar, Zawirowanie and Zorza: above r 100 a lit pixel is brighter than on 238abcd at r 60 (where its trail was still seen)', ['ember', 'vortex', 'starter_glow'].every(k => [200, 300, 480].every(R => r.mean[k][R] > TRAIL_238[k][60])), S(Object.fromEntries(['ember', 'vortex', 'starter_glow'].map(k => [k, r.mean[k]]))) + ' 238abcd: ' + S(TRAIL_238)));
+  out.push(report('FX-12 on a light floor a trail hides at most about half of it (mean <= 0.5 over the pixels it lights, r 60 and 300)', Object.values(r.cover).every(a => Object.values(a).every(q => q[0] <= 0.5)), S(r.cover)));
   out.push(report('FX-12 no runtime errors, no outside request', !g.errors.length && !g.external.length, g.errors.concat(g.external).slice(0, 2).join(' | ')));
+  await g.close();
+  return out;
+}
+
+/** FX-14: the worst case for the caches in a real round -- Wir Pryzmat, Iskra, r 200, a shaped Efekt, rivals biting in 8 colors:
+ *  once warm, a frame makes no canvas. */
+async function worstChecks(dir) {
+  const out = [], g = await open(dir);
+  const r = await g.page.evaluate(async () => {
+    await fxReady(); fxStop();
+    const G = window.game, F = fx.FX_RASTER, rn = performance.now; let vn = 7e6;
+    G.save.selected = 'pryzmat'; G.save.auras.selected = 'spark'; G.save.effects.selected = 'pixel_burst';
+    G.startRound({ seed: 5 }); fxStop(); performance.now = () => vn;
+    const P = G.player, cols = ['#50F0FA', '#FF54AD', '#EFCB63', '#9875FF', '#46D99A', '#7CFFCB', '#FF8A3D', '#E4F1FF'];
+    P.auraId = 'spark'; P.x = 1500; P.y = 1500; P.setRadius(200); P.invulnerableUntil = Infinity;
+    let made = 0, k = 0;
+    const real = document.createElement.bind(document), Off = window.OffscreenCanvas;
+    const step = (count) => {
+      vn += 1000 / 60; P.x = 1500 + Math.cos(k / 20) * 40; P.y = 1500 + Math.sin(k / 20) * 40; P.setRadius(200);
+      if (k % 7 === 0) G.triggerEatFeedback(P.x + 160, P.y, cols[k % 8], 30, true, P, 1);
+      if (k % 5 === 0) { const b = G.bots[k % G.bots.length]; b.setRadius(60); G.triggerEatFeedback(b.x, b.y, cols[(k * 3) % 8], 20, false, b, 0); }
+      k++; G.camera.x = P.x; G.camera.y = P.y; G.particles.forEach(q => q.update(1 / 60)); G.particles = G.particles.filter(q => !q.dead); G.render(vn / 1000);
+    };
+    for (let f = 0; f < 1500; f++) step();   // the bites repeat every 280 frames; the rivals' sparks pick their pictures by point
+    const had = new Set([...F.stamps.keys(), ...F.tints.keys()]);
+    const where = {}, note = () => { const w = String(new Error().stack).split(String.fromCharCode(10)).slice(3, 5).map(l => l.trim().replace(/\(.*[/]/, '(')).join(' < '); where[w] = (where[w] || 0) + 1; };
+    if (Off) window.OffscreenCanvas = class extends Off { constructor(w, h) { super(w, h); made++; note(); } };
+    document.createElement = (t, ...a) => { if (t === 'canvas') { made++; note(); } return real(t, ...a); };
+    for (let f = 0; f < 240; f++) step();
+    document.createElement = real; if (Off) window.OffscreenCanvas = Off; performance.now = rn;
+    return { made, where, fresh: [...F.stamps.keys(), ...F.tints.keys()].filter(k => !had.has(k)), stamps: F.stamps.size, max: fx.FX_STAMPS_MAX, tints: F.tints.size, bands: F.bands.size, particles: G.particles.length };
+  });
+  out.push(report('FX-14 the worst case (Wir Pryzmat + Iskra at r 200 + Pikselowy Wybuch + rivals biting in 8 colors): once warm (1500 frames), 240 more make no canvas', r.made === 0 && r.stamps <= r.max, JSON.stringify(r)));
+  out.push(report('FX-14 no runtime errors, no outside request', !g.errors.length && !g.external.length, g.errors.concat(g.external).slice(0, 2).join(' | ')));
   await g.close();
   return out;
 }
@@ -818,7 +872,7 @@ async function biteChecks(dir) {
 export async function runFxRasterChecks(baseRoot) {
   fs.mkdirSync(DIR, { recursive: true });
   const dir = copyRoot(ROOT, 'cand'), baseDir = baseRoot ? copyRoot(path.resolve(baseRoot), 'base') : null, out = [];
-  const parts = { module: () => moduleChecks(dir), color: () => colorChecks(dir), fallback: () => fallbackChecks(dir, baseDir), trail: () => trailChecks(dir), same: () => sameChecks(dir, baseDir), cache: () => cacheChecks(dir), finish: () => finishChecks(dir), icons: () => iconChecks(dir), vortex: () => vortexChecks(dir), big: () => bigChecks(dir), bite: () => biteChecks(dir), text: () => textChecks(dir), cost: () => costChecks(dir, baseDir) };
+  const parts = { module: () => moduleChecks(dir), color: () => colorChecks(dir), fallback: () => fallbackChecks(dir, baseDir), trail: () => trailChecks(dir), same: () => sameChecks(dir, baseDir), cache: () => cacheChecks(dir), finish: () => finishChecks(dir), icons: () => iconChecks(dir), vortex: () => vortexChecks(dir), big: () => bigChecks(dir), worst: () => worstChecks(dir), bite: () => biteChecks(dir), text: () => textChecks(dir), cost: () => costChecks(dir, baseDir) };
   for (const [k, fn] of Object.entries(parts)) if (want(k)) out.push(...await fn());
   return out;
 }

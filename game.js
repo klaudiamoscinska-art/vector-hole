@@ -4806,13 +4806,17 @@ const PRISM_COLORS = ['#50F0FA', '#FF54AD', '#EFCB63', '#9875FF'];
 // A point every `gap` x r of travel (or every `step` s while moving), at most
 // maxPts (about 4 r of trail), each gone after life(r) s -- so a stopped
 // vortex's trail fades in about a second (a big one a little slower).
-const AURA_TRAIL = { gap: 0.3, step: 0.12, maxPts: 14, jump: 3, life: (r) => 0.9 + Math.min(r, 300) / 300 };
-/** How far a driven trail is stretched behind a vortex of radius r (1 = not): a big vortex covers less than its own radius while a
- *  point lives, so its trail would lie under it. The points themselves stay as they are; only what is drawn is stretched about the
- *  vortex -- to `reach` r at normal speed (2.85 r at r 60 .. 3.2 r from r 120 on); a small vortex' trail is not touched. */
-function trailStretch(r) {
-  const T = AURA_TRAIL, v = Math.max(45, BASE_SPEED * Math.pow(BASE_RADIUS / r, 0.22)), d = Math.min(v * T.life(r), T.maxPts * Math.min(r * T.gap, v * T.step));
-  return clamp((2.85 + 0.35 * clamp((r - 60) / 60, 0, 1)) * r / d, 1, 14);
+const AURA_TRAIL = { gap: 0.3, step: 0.12, maxPts: 14, jump: 3, life: (r) => 0.9 + Math.min(r, 300) / 300, reach: 3.2, idle: 1.5 };
+/** GG-FX-RASTER-01: how long a trail point of a vortex of radius r lives and how often one is dropped. Up to r 60 as above (k 0);
+ *  a bigger vortex is slow for its size and would cover its own trail, so from r 60 to 90 (k 0 .. 1) its points live long enough
+ *  to lie `reach` r behind its center at its normal speed, dropped at most maxPts per life. The points stay where they were dropped;
+ *  a stopped big vortex ages them faster, so its trail still shrinks from the tail and is gone within
+ *  `idle` s (Hole.sampleTrail()). Display only. */
+function trailTiming(r) {
+  const T = AURA_TRAIL, life = T.life(r), k = clamp((r - 60) / 30, 0, 1);
+  if (!k) return { k, life, step: T.step };
+  const v = Math.max(45, BASE_SPEED * Math.pow(BASE_RADIUS / r, 0.22)), long = life + k * Math.max(0, T.reach * r / v - life);
+  return { k, life: long, step: Math.max(T.step, long / (T.maxPts - 1)) };
 }
 
 /* GG-FX-RASTER-01: Smuga, Efekt and Finisz painted from the bitmaps of fx-raster.js. An item is drawn either whole from its bitmaps or
@@ -4825,7 +4829,7 @@ const FX_SHAPE_PICS = { classic: ['classic'], pixel: ['pixel'], petal: ['petal']
 const FX_DECO_PICS = { wave: ['wave'], peak: ['peak'], storm: ['storm'], prism: ['bar0', 'bar1', 'bar2', 'bar3', 'crystalCyan', 'crystalGold'] };
 // Half the length of each particle's solid shape, in particle sizes (Canvas: pixel 1, petal 2.2, rift 2.6, prism 1.6).
 const FX_SHAPE_HALF = { pixel: 1.45, petal: 2.15, rift: 2.8, prism: 1.75 };
-// Strips painted twice into their slices: their thin parts get stronger, the strongest stay.
+// Strips painted twice into their slices for a big vortex (r > 105): their thin parts get stronger, the strongest stay.
 const FX_BOLD = { trailEmber: 1, trailVortex: 1, trailGlow: 1 };
 const FX_SHADE = '#04101D', FX_EDGE = 1.15;   // the dark edge of your own bite's shapes
 const FX_STAMP_SIZES = [24, 48, 96];
@@ -4907,6 +4911,12 @@ const FX_RASTER = {
     }
   },
   deviceScale(ctx) { const m = ctx.getTransform(); return Math.hypot(m.a, m.b); },
+  /** A kept picture; one in use moves to the list's end, so the limit drops the longest unused first. */
+  got(map, key) {
+    const v = map.get(key);
+    if (v) { map.delete(key); map.set(key, v); }
+    return v;
+  },
   keep(map, key, canvas, max) {
     if (map.size >= max) map.delete(map.keys().next().value);
     map.set(key, canvas);
@@ -4918,7 +4928,7 @@ const FX_RASTER = {
   src(name, color) {
     const im = this.pics[name].img, k = this.tintKey(name, color), key = name + k;
     if (!k) return im;
-    const had = this.tints.get(key);
+    const had = this.got(this.tints, key);
     if (had) return had;
     const { w, h } = FX_RASTER_META[name], cv = fxCanvas(w, h), c = cv.getContext('2d', { willReadFrequently: true });
     c.drawImage(im, 0, 0, w, h);
@@ -4942,7 +4952,7 @@ const FX_RASTER = {
     for (const q of FX_STAMP_SIZES) if (dev <= q && q < long) { size = q; break; }
     if (size === long && !bold && !(classic && color)) return im;
     const key = name + size + tint + (bold ? ' bold' : '');
-    const had = this.stamps.get(key);
+    const had = this.got(this.stamps, key);
     if (had) return had;
     const k = size / long, cv = fxCanvas(Math.round(meta.w * k), Math.round(meta.h * k));
     const c = cv.getContext('2d');
@@ -4959,7 +4969,7 @@ const FX_RASTER = {
   },
   /** A shape's dark silhouette (its edge on any background), made once. */
   shade(name) {
-    const key = 'shade ' + name, had = this.stamps.get(key);
+    const key = 'shade ' + name, had = this.got(this.stamps, key);
     if (had) return had;
     const im = this.pics[name].img, { w, h } = FX_RASTER_META[name], cv = fxCanvas(w, h), c = cv.getContext('2d');
     c.drawImage(im, 0, 0, w, h); c.drawImage(im, 0, 0, w, h);
@@ -4968,7 +4978,7 @@ const FX_RASTER = {
   },
   /** stamp() on its dark silhouette FX_EDGE times as large: one picture for a shape of your own bite. */
   edged(name, dev, color) {
-    const im = this.stamp(name, dev, color), key = 'edge ' + name + im.width + this.tintKey(name, color), had = this.stamps.get(key);
+    const im = this.stamp(name, dev, color), key = 'edge ' + name + im.width + this.tintKey(name, color), had = this.got(this.stamps, key);
     if (had) return had;
     const cv = fxCanvas(Math.round(im.width * FX_EDGE), Math.round(im.height * FX_EDGE)), c = cv.getContext('2d');
     c.imageSmoothingQuality = 'high';
@@ -4978,8 +4988,8 @@ const FX_RASTER = {
   },
   /** A strip cut into n + 1 slices, each fading to both sides so that neighbours drawn 'lighter' add up to the strip exactly:
    *  it bends slice by slice without a seam. */
-  band(name, n, color) {
-    const key = name + n + this.tintKey(name, color), had = this.bands.get(key);
+  band(name, n, color, bold) {
+    const key = name + n + this.tintKey(name, color) + (bold ? ' bold' : ''), had = this.got(this.bands, key);
     if (had) return had;
     const im = this.src(name, color), { w, h } = FX_RASTER_META[name], cw = Math.ceil(2 * w / n), k = cw / (2 * w / n);
     const cv = fxCanvas(cw * (n + 1), h), c = cv.getContext('2d'), mask = fxCanvas(cw * (n + 1), h), g = mask.getContext('2d');
@@ -4987,7 +4997,7 @@ const FX_RASTER = {
       const x = i * cw;
       c.save(); c.beginPath(); c.rect(x, 0, cw, h); c.clip();
       c.drawImage(im, x + cw / 2 - i / n * w * k, 0, w * k, h);
-      if (FX_BOLD[name]) c.drawImage(im, x + cw / 2 - i / n * w * k, 0, w * k, h);   // fuller, its brightest parts as they were
+      if (bold && FX_BOLD[name]) c.drawImage(im, x + cw / 2 - i / n * w * k, 0, w * k, h);   // fuller, its brightest parts as they were
       c.restore();
       const gr = g.createLinearGradient(x, 0, x + cw, 0);
       gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(0.5, '#000'); gr.addColorStop(1, 'rgba(0,0,0,0)');
@@ -5077,7 +5087,7 @@ function drawAuraTrailRaster(ctx, pts, r, kind, time, lite, color) {
     const T = FX_TRAIL, n = lite ? T.nLite : T.n, L = Math.min(r * T.len, fxTrailLength(pts) - r * T.head), whole = Math.max(L, r * T.min), step = whole / n;
     if (L < r * 0.1) { ctx.restore(); return; }
     const cut = Math.min(1, (1 - L / whole) * 3);   // 0 the whole strip .. 1 only its head: the more is cut, the more the end thins out
-    const band = FX_RASTER.band(names[0], n, color), cw = band.cw, ch = band.height;
+    const band = FX_RASTER.band(names[0], n, color, big > 0.5), cw = band.cw, ch = band.height;
     const P = sampleFxPath(pts, r * T.head, step, n);
     for (let j = P.n - 1; j >= 0; j--) {
       const a = j > 0 ? j - 1 : j, b = j < P.n - 1 ? j + 1 : j;
@@ -5362,7 +5372,7 @@ class Particle {
   draw(ctx) {
     const t = clamp(this.life / this.maxLife, 0, 1);
     // GG-FX-RASTER-01: your own bite's bits grow with your vortex (fxBiteScale()) and, shaped, stand out from it. Drawing only.
-    const own = this.kind === 'suck' ? (this.target && this.target.isPlayer ? this.target.radius : 0) : this.kind === 'shape' ? FX_RASTER.biteR : 0, big = own ? fxBiteScale(own) : 1;
+    const own = this.kind === 'suck' ? (this.target && this.target.isPlayer ? this.target.radius : 0) : this.kind === 'shape' && this.mine ? FX_RASTER.biteR : 0, big = own ? fxBiteScale(own) : 1;
     ctx.save();
     ctx.globalAlpha = t;
     if (this.shape && (this.kind === 'suck' || this.kind === 'shape')) {
@@ -5370,12 +5380,12 @@ class Particle {
       ctx.globalAlpha = this.kind === 'suck' ? Math.min(1, t * 2) : t;
       drawEffectShape(ctx, this.shape, this.x, this.y, this.radius * (this.kind === 'suck' ? 0.9 : 0.6 + 0.4 * t) * (own ? big * 1.3 : 1), this.rot, own && this.shape !== 'prism' ? fxLight(this.color) : this.color, this.vx, this.vy, own > 0);
     } else if (this.kind === 'suck' && FX_RASTER.ready(FX_SHAPE_PICS.classic)) {
-      // GG-FX-RASTER-01: Klasyczny's streak, a bitmap in the eaten object's color (the rivals' bites too, as before); at most the largest stamp size (a bigger one would be a full-size canvas per color)
+      // GG-FX-RASTER-01: Klasyczny's streak, a bitmap in the eaten object's color (the rivals' bites too, as before); yours at most the largest stamp size (a bigger one would be a full-size canvas per color)
       const v = Math.hypot(this.vx, this.vy), R = this.radius * big, len = R + clamp(v * 0.06, R * 3.4, R * 7), hh = R * 2.1;
       ctx.globalAlpha = Math.min(1, t * 2);
       ctx.translate(this.x, this.y);
       ctx.rotate(Math.atan2(this.vy, this.vx));
-      const im = FX_RASTER.stamp('classic', Math.min(FX_STAMP_SIZES[2], len * 1.1 * FX_RASTER.scale), this.color), k = FX_RASTER_META.classic.tall;
+      const im = FX_RASTER.stamp('classic', own ? Math.min(FX_STAMP_SIZES[2], len * 1.1 * FX_RASTER.scale) : len * 1.1 * FX_RASTER.scale, this.color), k = FX_RASTER_META.classic.tall;
       ctx.drawImage(im, 0, im.height * (1 - k) / 2, im.width, im.height * k, R - len, -hh * k, len * 1.1, hh * 2 * k);
     } else if (this.kind === 'suck') {
       ctx.globalAlpha = Math.min(1, t * 2);
@@ -13338,22 +13348,25 @@ class Hole {
    *  no line ever crosses the map. Returns { x, y, a } oldest -> newest, the
    *  vortex itself last. */
   sampleTrail(time) {
-    const T = AURA_TRAIL, buf = this.trail || (this.trail = []), life = T.life(this.radius);
+    const T = AURA_TRAIL, buf = this.trail || (this.trail = []), { k, life, step } = trailTiming(this.radius);
     const last = buf[buf.length - 1];
     const moved = last ? Math.hypot(this.x - last.x, this.y - last.y) : 0;
     if (last && (time < last.t || moved > Math.max(120, this.radius * T.jump))) buf.length = 0;
-    if (!buf.length || moved >= this.radius * T.gap || (moved > 2 && time - buf[buf.length - 1].t >= T.step)) {
+    if (!buf.length || moved >= this.radius * T.gap || (moved > 2 && time - buf[buf.length - 1].t >= step)) {
       buf.push({ x: this.x, y: this.y, t: time, id: (this.trailId = (this.trailId || 0) + 1) });
       if (buf.length > T.maxPts) buf.shift();
     }
-    while (buf.length && time - buf[0].t > life) buf.shift();
-    // a big vortex' trail is drawn stretched (trailStretch()); growing eases into it
-    const want = trailStretch(this.radius), dt = clamp(time - (this.trailAt || 0), 0, 0.1), had = this.trailK || want;
-    const k = this.trailK = want <= had ? want : had + (want - had) * Math.min(1, dt * 3);
-    this.trailAt = time;
+    // GG-FX-RASTER-01: a big vortex' long-lived points age faster while it stands still (each point keeps how long it has stood)
+    if (k) {
+      const dt = clamp(time - (this.trailAt || time), 0, 0.1);
+      if (dt > 0 && Math.hypot(this.x - this.trailX, this.y - this.trailY) < dt * 6) for (const q of buf) q.idle = (q.idle || 0) + dt;
+    }
+    this.trailAt = time; this.trailX = this.x; this.trailY = this.y;
+    const age = (q) => time - q.t + (q.idle ? k * q.idle * life / T.idle : 0);
+    while (buf.length && age(buf[0]) > life) buf.shift();
     const out = this.trailOut || (this.trailOut = []);
     out.length = 0;
-    for (const q of buf) out.push({ x: this.x + (q.x - this.x) * k, y: this.y + (q.y - this.y) * k, a: clamp((time - q.t) / life, 0, 1), id: q.id });
+    for (const q of buf) out.push({ x: q.x, y: q.y, a: clamp(age(q) / life, 0, 1), id: q.id });
     out.push({ x: this.x, y: this.y, a: 0 });
     return out;
   }
@@ -15869,7 +15882,7 @@ class Game {
         for (let i = 0; i < count && list.length < 40; i++) {
           const a = (i / count) * Math.PI * 2 + 0.4;
           const q = new Particle(Math.cos(a) * R * 0.95, Math.sin(a) * R * 0.95, shape === 'prism' ? PRISM_COLORS[i % 4] : fxOne(color, i), kind, speed);
-          q.shape = shape; if (kind === 'suck') { q.vx = Math.cos(a) * 90; q.vy = Math.sin(a) * 90; q.target = { x: 0, y: 0, radius: R, isPlayer: true }; q.radius = shape ? 3.7 : 2.8; q.maxLife = q.life = 1.2; } else { q.radius = shape ? 4.5 : q.radius; }
+          q.shape = shape; if (kind === 'suck') { q.vx = Math.cos(a) * 90; q.vy = Math.sin(a) * 90; q.target = { x: 0, y: 0, radius: R, isPlayer: true }; q.radius = shape ? 3.7 : 2.8; q.maxLife = q.life = 1.2; } else { q.radius = shape ? 4.5 : q.radius; q.mine = true; }
           list.push(q);
         }
       };
@@ -21326,7 +21339,11 @@ class Game {
       q.shape = shape; q.radius *= 1.35; q.x += dx; q.y += dy;
       if (shape === 'prism' || Array.isArray(color)) q.color = PRISM_COLORS[i % 4];
     }
-    if (size >= 1) this.spawnShapeBurst(x + dx, y + dy, color, size === 1 ? 4 : 6, shape, 0.8);
+    if (size >= 1) {
+      const n = size === 1 ? 4 : 6;
+      this.spawnShapeBurst(x + dx, y + dy, color, n, shape, 0.8);
+      if (eater.isPlayer) for (let i = Math.max(0, list.length - n); i < list.length; i++) list[i].mine = true;   // drawn with your vortex (biteOver())
+    }
   }
 
   /** UX-FIX-C: an Efekt's short burst of its shape on a bigger bite. Display
@@ -23244,7 +23261,7 @@ class Game {
   }
 
   /** Your bite's bits (the Efekt's, Klasyczny's streaks): drawn over your vortex, under its name -- as in Warsztat. */
-  isOwnBite(p) { return p.kind === 'shape' || (p.kind === 'suck' && p.target === this.player); }
+  isOwnBite(p) { return p.kind === 'shape' ? !!p.mine : p.kind === 'suck' && p.target === this.player; }
   biteOver(h, over) {
     if (h !== this.player) return over;
     const now = performance.now(), shows = this.biteShows;

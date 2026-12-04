@@ -692,8 +692,8 @@ przedstawia; numeracja misji (M01…M240) i zapisy bez zmian.
   lekkim błękitem `#E4F1FF`; Horyzont: `#37DCEB` (najbliższy w palecie do zmierzonej obręczy `#27D2E0`); Wir Pryzmat: cztery
   `PRISM_COLORS` na stałe rozdzielone między części efektu (napis Finiszu: pierwszy z nich). Bez zmian koloru: Smuga / Efekt /
   Finisz „Pryzmat”, Efekt Klasyczny (kolor obiektu), Finisz Klasyczny (fioletowy baner), efekty rywali. Dotyczy też zapasu Canvas.
-  **Duży wir:** smuga jest widoczna co najmniej 1,3 r za obręczą przy każdym promieniu (duży wir zakrywa w czasie życia punktu mniej
-  niż własny promień, więc sam rysunek śladu jest rozciągnięty; punkty i ich życie bez zmian). Własny kęs: cząstki rysowane są nad
+  **Duży wir:** smuga jest widoczna co najmniej 1,3 r za obręczą przy każdym promieniu (duży wir jest wolny względem swojej wielkości, więc
+  od r 60 punkty jego śladu żyją dłużej i zostają na podłodze; zatrzymany duży wir gubi ślad w 1,5 s; do r 60 bez zmian). Własny kęs: cząstki rysowane są nad
   wirem (wcześniej pod nim, więc ich nie było widać), rosną na ekranie z wirem, mają ciemny obrys i jaśniejszy środek, a kształt
   założonego Efektu pokazuje się przez 0,72 s przy obręczy (4–7 znaków po 12–26 px, najwyżej 3 kęsy naraz). To samo w podglądzie
   Warsztatu. Kęsy rywali, liczba, ruch i życie cząstek, punkty i hit-stop bez zmian.
