@@ -412,6 +412,15 @@ export async function run({ base, only = ['rule', 'draw', 'signal', 'layout', 's
       data[name] = {};
       if (only.includes('rule')) data[name].M = await measure(g.page);
       if (only.includes('draw')) data[name].D = await drawn(g.page);
+      // GG-OBJ-CONTRAST-01: the candidate's default look outlines every Arena picture (a dark contour around the art), which on purpose
+      // makes it a few px bigger and changes T1's pixels. The SCALE-FIX contract (pictures follow the table, T1 and Campaign untouched) is
+      // about the art, so it is checked on a second candidate page with ?objContrast=off (loopback QA switch: the base look); the outlined
+      // pictures (Don) feed only the cull margin check and the outline growth line printed below. qa/objcontrast1.mjs checks the contrast.
+      if (only.includes('draw') && name === 'cand') {
+        data[name].Don = data[name].D;
+        const g2 = await session(srv.url + '?objContrast=off', 'pc');
+        try { data[name].D = await drawn(g2.page); data[name].errors2 = g2.errors.slice(); } finally { await g2.browser.close(); }
+      }
       if (only.includes('layout')) data[name].L = await layouts(g.page, Array.from({ length: seeds }, (_, i) => 1000 + i * 7919));
       if (only.includes('source')) data[name].E = await eatProbe(g.page);
       if (only.includes('signal') && name === 'cand') data[name].S = await signal(g.page, contactTable(data[name].M || await measure(g.page)));
@@ -491,9 +500,13 @@ export async function run({ base, only = ['rule', 'draw', 'signal', 'layout', 's
     const camp = Object.keys(C.campaign).filter(k => C.campaign[k].hash !== B.campaign[k].hash);
     check('SF-DRAW-campaign: Campaign / menu looks (no raster flag) pixel-identical to base, all 21 kinds', camp.length === 0, { camp });
     const reach = [];
-    for (const p of ['gfx2', 'gfx0']) for (const k of Object.keys(KINDS)) { const r = data.cand.M ? data.cand.M.kinds[k].r : 20; if (C[p][k].reach * r > 2 * r + 30) reach.push(`${p} ${k} ${C[p][k].reach.toFixed(2)} r`); }
+    for (const p of ['gfx2', 'gfx0']) for (const k of Object.keys(KINDS)) { const r = data.cand.M ? data.cand.M.kinds[k].r : 20, Con = data.cand.Don || C; if (Con[p][k].reach * r > 2 * r + 30) reach.push(`${p} ${k} ${Con[p][k].reach.toFixed(2)} r`); }
     check('SF-DRAW-cull: every picture stays inside the view test margin (2 r + 30, isInView) -- no pop at the screen edge', reach.length === 0, { reach });
-    results.draw = { base: B, cand: C };
+    if (data.cand.Don) { // the outline adds this much to the drawn picture (info, not gated: the size contract is checked without it above)
+      const g = Object.keys(KINDS).map(k => data.cand.Don.gfx2[k].P / C.gfx2[k].P), g1 = ['fragment', 'kapsula'].map(k => data.cand.Don.gfx2[k].P / C.gfx2[k].P);
+      console.log(`outline growth (gfx 2, P outlined / P art): T2-T6 x${Math.min(...g).toFixed(3)}-x${Math.max(...g).toFixed(3)}, T1 x${Math.min(...g1).toFixed(3)}-x${Math.max(...g1).toFixed(3)}`);
+    }
+    results.draw = { base: B, cand: C, candOutlined: data.cand.Don || null };
   }
 
   if (only.includes('layout')) {
@@ -557,7 +570,7 @@ export async function run({ base, only = ['rule', 'draw', 'signal', 'layout', 's
     check('SF-SOURCE-files: index.html, style.css and both bitmap sets unchanged', files.length === 0, { files });
   }
 
-  const errs = [...(data.base.errors || []), ...(data.cand.errors || [])];
+  const errs = [...(data.base.errors || []), ...(data.cand.errors || []), ...(data.cand.errors2 || [])];
   check('SF-ERRORS: no page errors', errs.length === 0, { errs: errs.slice(0, 5) });
   fs.writeFileSync(path.join(DIR, 'results.json'), JSON.stringify(results, null, 1));
   return ok;

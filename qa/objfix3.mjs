@@ -520,8 +520,11 @@ export async function t1Checks(expUrl, expBaseUrl, pack, baseRoot) {
   const ringOk = Object.keys(ring).every(s => ['fragment', 'kapsula'].every(k => ring[s].cand[k].trough.visiblePx >= 10 && ring[s].cand[k].trough.visiblePx > ring[s].base[k].trough.visiblePx));
   results.push(report(`FX-T3 the T1 ground ring is visible on all 6 sectors' real floors, even at the pulse's trough: >= 10 px outside the bitmap at contrast >= 1.3 vs the bare floor, more than the base's ground (darkest floor = ${dark}, lightest = ${light})`, ringOk, Object.keys(ring).map(s => `${s} (floor L ${fl(s).toFixed(3)}): ` + ['fragment', 'kapsula'].map(k => `${k} trough ${ring[s].base[k].trough.visiblePx}->${ring[s].cand[k].trough.visiblePx} px (max ${ring[s].base[k].trough.maxContrast}->${ring[s].cand[k].trough.maxContrast}), peak ${ring[s].base[k].peak.visiblePx}->${ring[s].cand[k].peak.visiblePx} px`).join(', ')).join(' | ')));
 
-  const oC = await inExp(expUrl, OTHERS), oB = await inExp(expBaseUrl, OTHERS);
-  results.push(report('FX-T4 T2-T6 (19 kinds, 3 phases, 2 px and 3 px bitmaps) and all 21 vector looks draw pixel-identical to the base', JSON.stringify(oC.r) === JSON.stringify(oB.r) && oC.errors === 0, `${JSON.stringify(oC.r)} vs ${JSON.stringify(oB.r)}`));
+  // GG-OBJ-CONTRAST-01: the candidate draws its Arena bitmaps with an outline by default (the contrast look, a deliberate change);
+  // FX-T4 guards the art and the vector looks, so the candidate runs with ?objContrast=off (loopback QA switch: the base look).
+  // The outline itself is checked by qa/objcontrast1.mjs.
+  const oC = await inExp(expUrl + '?objContrast=off', OTHERS), oB = await inExp(expBaseUrl, OTHERS);
+  results.push(report('FX-T4 T2-T6 (19 kinds, 3 phases, 2 px and 3 px bitmaps) and all 21 vector looks draw pixel-identical to the base (candidate ?objContrast=off)', JSON.stringify(oC.r) === JSON.stringify(oB.r) && oC.errors === 0, `${JSON.stringify(oC.r)} vs ${JSON.stringify(oB.r)}`));
 
   // fallback: every object bitmap undecodable -> T1 drawn with raster on == its vector look == the base's
   const r2 = Object.values(urls(ROOT, 2)), r3 = Object.values(urls(ROOT, 3)), rb2 = Object.values(urls(baseRoot, 2)), rb3 = Object.values(urls(baseRoot, 3));

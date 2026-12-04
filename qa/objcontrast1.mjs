@@ -1,23 +1,28 @@
-// GG-OBJ-CONTRAST-01 evidence (round 1: the owner picks a variant), not a pass/fail suite except for its sanity checks:
-// real Arena frames from the game's own renderer for the BASE checkout and every OBJECT_CONTRAST variant, with the same scene.
-//   node qa/objcontrast1.mjs [--root=DIR (the BASE checkout)] [--only=phone,pc,cg] [--sectors=p,d,o,k,g,R] [--variants=delikatnie,srednio,mocno]
-//                            [--tag=-x (output folder suffix)] [--nosheets] [--nomem]
+// GG-OBJ-CONTRAST-01 evidence + checks: real Arena frames from the game's own renderer, BASE checkout vs the candidate (the owner's
+// `mocno` set), the same staged scene in both.
+//   node qa/objcontrast1.mjs --root=BASE_DIR [--shots=phone-small,phone-big,pc-small,cg-small] [--sectors=p,d,o,k,g,R] [--tag=-x]
+//                            [--nosheets] [--nomem] [--nopopin] [--nooff] [--proc (process memory: only with no other browser running)]
 // Scene (staged by QA, described here because it is not a natural round): an Arena round on seed 2024 (the same layout everywhere),
 // the camera on the sector's centroid block; one object of each of the 21 kinds is MOVED by QA into rows T1..T6 from the view's
 // top-left (as many rows as fit above the vortex), the other objects stay where the round put them; the player's vortex sits at the
 // bottom centre of the view with radius `small` (T2) or `big` (T4) and the zoom the game would settle on for that radius. So every
 // frame shows objects the vortex may eat (T1-T2 / T1-T4) and locked ones (T3+ / T5-T6). No update() runs after staging (nothing is eaten).
-// Measured per frame (same method for base and variants):
+// Measured per frame (same method for base and candidate):
 //   edge contrast: object pixels = the frame minus the same frame rendered with no objects (|diff| > 24); across the outer edge of
 //     each object's pixels, |L(2 px inside) - L(3 px outside, the floor)| along the edge's normal (L = Rec.709 luma, 0-255) --
 //     median per object, then median of the edible / locked objects in the frame;
 //   lot luma / chroma: mean luma and mean max-min channel spread of the no-object frame (the toned lots show here);
 //   still repaints: CityFloor chunk paints over 60 still frames after 40 warm-up frames (must be 0);
-//   render ms: mean Game.render() wall time over 30 frames (machine-dependent: compare inside one run only).
-// Memory/time of the outlined copies: every kind (both copies, one build each) at 2 px and 3 px -- what the game makes once a set is decoded.
-// Output: qa/out/20261204-obiekty-kontrast/zrzuty/<variant>/<frame>-<size>-<sector>.png, porownanie-<strefa>.png, metrics.json
+//   render ms: mean Game.render() wall time over 30 frames (machine-dependent, informative only: perf1 --bench is the measure).
+// Checks: OFF = the candidate with ?objContrast=off (loopback QA switch) draws every staged PC frame pixel-identical to the base (nothing
+// else changed); MEM = copies vs the bitmaps they replace at 2 px / 3 px with the release on (default) and off (?objContrast=keep), plus the
+// renderer processes' private memory (Windows, informative); POP = a real round with the real clock: time until the kinds in the first
+// frame and until all 21 kinds are outlined, the longest slice of outline work (<= 8 ms).
+// Output: qa/out/20261204-obiekty-kontrast<tag>/zrzuty-final/<base|kandydat>/<frame>-<size>-<sector>.png, final-<strefa>.png (< 5 MB),
+// metrics.json, summary.txt
 import fs from 'node:fs';
 import path from 'node:path';
+import { execSync } from 'node:child_process';
 import { serve, openGame, veteranSave, QA_RANDOM, OUT, ROOT, isMain, report } from './lib.mjs';
 
 const opt = (k, d) => { const a = process.argv.find(x => x.startsWith(`--${k}=`)); return a ? a.slice(k.length + 3) : d; };
@@ -29,16 +34,18 @@ const ORDER = ['fragment', 'kapsula', 'lawka', 'kiosk', 'skrzynia', 'latarnia', 
 const FROZEN_T = 600000;
 const TAG = opt('tag', '');
 const DIR = path.join(OUT, '20261204-obiekty-kontrast' + TAG);
-const SHOTS = path.join(DIR, 'zrzuty');
+const SHOTS = path.join(DIR, 'zrzuty-final');
+const SHEET_MAX = 5 * 1024 * 1024;
+const SHOT_SET = ['phone-small', 'phone-big', 'pc-small', 'cg-small'];   // frame-size pairs (the owner's final set)
 
 /** A served copy of a checkout whose game.js also exports what this script reads (QA-only; the game's own export list is untouched). */
-function exportedRoot(root, name) {
+export function exportedRoot(root, name) {
   const dir = path.join(DIR, '.root-' + name);
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
   for (const f of fs.readdirSync(root)) if (/\.(js|html|css)$/.test(f) && f !== 'game.js') fs.copyFileSync(path.join(root, f), path.join(dir, f));
-  const src = fs.readFileSync(path.join(root, 'game.js'), 'utf8'), has = src.includes('const OBJECT_CONTRAST_VARIANTS');
-  fs.writeFileSync(path.join(dir, 'game.js'), src + `\nexport { OBJECT_RASTER as __qaRaster, OBJECT_RASTER_META as __qaMeta${has ? ', OBJECT_CONTRAST_STATS as __qaStats, OBJECT_CONTRAST_NAME as __qaVariant, OBJECT_CONTRAST as __qaContrast, objectContrastCopy as __qaCopy' : ''} };\n`);
+  const src = fs.readFileSync(path.join(root, 'game.js'), 'utf8'), has = src.includes('const OBJECT_CONTRAST_STATS'), hasMode = src.includes('const OBJECT_CONTRAST_MODE');
+  fs.writeFileSync(path.join(dir, 'game.js'), src + `\nexport { OBJECT_RASTER as __qaRaster, OBJECT_RASTER_META as __qaMeta${has ? ', OBJECT_CONTRAST_STATS as __qaStats' : ''}${hasMode ? ', OBJECT_CONTRAST_MODE as __qaMode' : ''} };\n`);
   return dir;
 }
 
@@ -117,6 +124,7 @@ async function measure(page) {
     const grab = () => { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); const d = ctx.getImageData(0, 0, W, H).data; ctx.restore(); return d; };
     const t = window.performance.now() / 1000;
     g.render(t); const A = grab();
+    let hash = 2166136261; for (let i = 0; i < A.length; i += 1) hash = Math.imul(hash ^ A[i], 16777619) >>> 0;
     const keep = g.objects; g.objects = [];
     g.render(t); const B = grab();
     g.objects = keep; g.render(t);
@@ -158,154 +166,217 @@ async function measure(page) {
     for (let k = 0; k < 30; k++) g.render(t);
     const ms = (real() - s0) / 30;
     return {
-      edgeEdible: med(per.edible), edgeLocked: med(per.locked), nEdible: per.edible.length, nLocked: per.locked.length,
+      hash: hash.toString(16), edgeEdible: med(per.edible), edgeLocked: med(per.locked), nEdible: per.edible.length, nLocked: per.locked.length,
       floorLuma: +(lum / n).toFixed(1), floorChroma: +(chroma / n).toFixed(1), stillRepaints: still, renderMs: +ms.toFixed(2)
     };
   });
 }
 
-/** Every kind at 2 px and 3 px, outlined by the game's own queue (sliced timer work after each decode, the real clock): bytes of the
- *  copies, total work, the most one bitmap took and the longest single slice (= the longest the main thread is held). */
+/** The game's outline queue at 2 px and 3 px (real clock): bytes of the copies, of the bitmaps they replace, how many were released,
+ *  total work, the most one bitmap took and the longest single slice (= the longest the main thread is held). */
 async function memory(page) {
   return page.evaluate(async (ORDER) => {
     const m = await import(document.querySelector('script[type="module"][src]').src);
     if (!m.__qaStats) return null;
-    const out = { variant: m.__qaVariant };
+    const out = { mode: m.__qaMode };
     const frozen = performance.now; performance.now = window.__realNow || frozen;   // the slices read the real clock
     try {
       for (const q of [2, 3]) {
-        Object.assign(m.__qaStats, { builds: 0, ms: 0, maxMs: 0, maxSlice: 0, bytes: 0 });
+        Object.assign(m.__qaStats, { builds: 0, ms: 0, maxMs: 0, maxSlice: 0, bytes: 0, released: 0 });
         m.__qaRaster.setMax(0); m.__qaRaster.setMax(q); if (q === 3) m.__qaRaster.fit(9);
-        const t0 = performance.now();
+        const t0 = performance.now(), sizes = {};
+        for (const k of ORDER) { const w = 2 * m.__qaMeta[k].half * q; sizes[k] = w * w * 4; }   // the sprite canvas of each bitmap (decoded RGBA)
         for (const k of ORDER) m.__qaRaster.get(k, m.__qaMeta[k].r);
         let done = false;
         while (!done && performance.now() - t0 < 20000) {
-          await new Promise(r => setTimeout(r, 100));
+          await new Promise(r => setTimeout(r, 50));
           done = ORDER.every(k => { const im = m.__qaRaster.imgs[q][k]; return im && m.__qaRaster.ready(im) && im.ggContrast; });
         }
-        let bytes = 0, srcBytes = 0;
+        let bytes = 0, held = 0;
         for (const k of ORDER) {
           const im = m.__qaRaster.imgs[q][k];
-          if (!im || !m.__qaRaster.ready(im)) continue;
-          srcBytes += im.naturalWidth * im.naturalHeight * 4;
+          if (!im) continue;
+          if (!im.ggReleased) held += sizes[k] || 0;
           for (const mode of ['eat', 'big']) { const c = im.ggContrast && im.ggContrast[mode]; if (c) bytes += c.cv.width * c.cv.height * 4; }
         }
-        const S = m.__qaStats;
-        out['q' + q] = { allOutlined: done, wallMs: Math.round(performance.now() - t0), copiesMB: +(bytes / 1048576).toFixed(2), bitmapsMB: +(srcBytes / 1048576).toFixed(2), builds: S.builds, workMsTotal: +S.ms.toFixed(1), workMsMaxBitmap: +S.maxMs.toFixed(1), longestSliceMs: +S.maxSlice.toFixed(1) };
+        const S = m.__qaStats, srcMB = Object.values(sizes).reduce((a, b) => a + b, 0) / 1048576;
+        out['q' + q] = { allOutlined: done, wallMs: Math.round(performance.now() - t0), bitmapsMB: +srcMB.toFixed(2), copiesMB: +(bytes / 1048576).toFixed(2), bitmapsHeldMB: +(held / 1048576).toFixed(2), released: S.released, netMB: +((bytes + held) / 1048576 - srcMB).toFixed(2), workMsTotal: +S.ms.toFixed(1), workMsMaxBitmap: +S.maxMs.toFixed(1), longestSliceMs: +S.maxSlice.toFixed(1) };
       }
     } finally { performance.now = frozen; }
     return out;
   }, ORDER);
 }
 
-/** One sheet per sector: rows = frame x size, columns = variants (base first). */
-async function sheets(variants, frames, sectors) {
+/** Private bytes of every headless Chromium process now (Windows; one browser at a time). Informative only. */
+function procMB() {
+  try {
+    const out = execSync('powershell -NoProfile -Command "(Get-Process -ErrorAction SilentlyContinue chrome-headless-shell,chrome | Where-Object { $_.Path -like \'*ms-playwright*\' } | Measure-Object PrivateMemorySize64 -Sum).Sum"', { encoding: 'utf8' });
+    return +(Number(out.trim()) / 1048576).toFixed(1);
+  } catch (e) { return null; }
+}
+
+/** A phone round at 3 px with the real clock and the game's own loop: when are the kinds of the first frame and all 21 kinds outlined. */
+export async function popin(url) {
+  const g = await session(url, 'phone', '');
+  try {
+    return await g.page.evaluate(async (ORDER) => {
+      const m = await import(document.querySelector('script[type="module"][src]').src);
+      const gm = window.game;
+      window.__qaSeedRandom(2024);
+      gm.applyGfx(2);
+      const t0 = performance.now();
+      gm.startRound({ seed: 2024 });
+      const firstKinds = new Set(), res = { firstKinds: 0, firstMs: null, allMs: null };
+      for (let i = 0; i < 400; i++) {
+        await new Promise(r => setTimeout(r, 25));
+        const q = m.__qaRaster.q;
+        if (!q) continue;
+        if (!firstKinds.size) for (const o of gm.objects) if (m.__qaMeta[o.subtype] && gm.isInView(o.x, o.y, o.radius * 2)) firstKinds.add(o.subtype);
+        const outlined = (k) => { const im = m.__qaRaster.imgs[q][k]; return !!(im && im.ggContrast); };
+        if (res.firstMs == null && firstKinds.size && [...firstKinds].every(outlined)) res.firstMs = Math.round(performance.now() - t0);
+        if (ORDER.every(outlined)) { res.allMs = Math.round(performance.now() - t0); break; }
+      }
+      res.firstKinds = firstKinds.size; res.q = m.__qaRaster.q; res.longestSliceMs = +m.__qaStats.maxSlice.toFixed(1);
+      return res;
+    }, ORDER);
+  } finally { await g.browser.close(); }
+}
+
+/** One sheet per sector: rows = frame x size, columns base | kandydat, scaled down until the PNG is under 5 MB. */
+async function sheets(shots, sectors) {
   const { chromium } = await import('./lib.mjs');
   const browser = await chromium.launch();
+  const out = {};
   try {
     const page = await browser.newPage();
     for (const sec of sectors) {
       const cells = [];
-      for (const fr of frames) for (const size of Object.keys(SIZES)) cells.push({ fr, size, files: variants.map(v => path.join(SHOTS, v, `${fr}-${size}-${sec}.png`)) });
+      for (const [fr, size] of shots.map(x => x.split('-'))) cells.push({ fr, size, files: ['base', 'kandydat'].map(v => path.join(SHOTS, v, `${fr}-${size}-${sec}.png`)) });
       const data = cells.map(c => ({ ...c, files: c.files.map(f => fs.existsSync(f) ? 'data:image/png;base64,' + fs.readFileSync(f).toString('base64') : null) }));
-      const file = path.join(SHOTS, `porownanie-${SECTORS[sec][1]}.png`);
-      const b64 = await page.evaluate(async ({ data, variants, title }) => {
-        const load = (u) => new Promise((res) => { if (!u) return res(null); const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = u; });
-        const COLW = 760, HEAD = 46, LAB = 30;
-        const rows = [];
-        for (const c of data) {
-          const ims = await Promise.all(c.files.map(load)), any = ims.find(Boolean);
-          if (!any) continue;
-          // the phone frame below its top bar, the others whole
-          const crop = c.fr === 'phone' ? [0, any.naturalHeight * 0.08, any.naturalWidth, any.naturalHeight * 0.92] : [0, 0, any.naturalWidth, any.naturalHeight];
-          rows.push({ c, ims, crop, h: Math.round(COLW * crop[3] / crop[2]) });
-        }
-        const cv = document.createElement('canvas');
-        cv.width = COLW * variants.length; cv.height = HEAD + rows.reduce((a, r) => a + r.h + LAB, 0);
-        const g = cv.getContext('2d');
-        g.fillStyle = '#0b0f17'; g.fillRect(0, 0, cv.width, cv.height);
-        g.fillStyle = '#f2f8ff'; g.font = '700 22px sans-serif'; g.textBaseline = 'middle';
-        variants.forEach((v, i) => g.fillText(`${title}: ${v === 'base' ? 'BAZA' : v}`, i * COLW + 12, HEAD / 2));
-        let y = HEAD;
-        for (const r of rows) {
-          g.fillStyle = '#9fb2c8'; g.font = '600 16px sans-serif';
-          g.fillText(`${r.c.fr} · wir ${r.c.size === 'small' ? 'mały (T2)' : 'duży (T4)'}`, 12, y + LAB / 2);
-          y += LAB;
-          r.ims.forEach((im, i) => { if (im) { g.imageSmoothingQuality = 'high'; g.drawImage(im, r.crop[0], r.crop[1], r.crop[2], r.crop[3], i * COLW, y, COLW, r.h); } });
-          y += r.h;
-        }
-        return cv.toDataURL('image/png').split(',')[1];
-      }, { data, variants, title: SECTORS[sec][0] });
+      const file = path.join(SHOTS, `final-${SECTORS[sec][1]}.png`);
+      let colw = 900, b64 = '';
+      for (let tries = 0; tries < 8; tries++) {
+        b64 = await page.evaluate(async ({ data, title, COLW }) => {
+          const load = (u) => new Promise((res) => { if (!u) return res(null); const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = u; });
+          const HEAD = 40, LAB = 26, cols = ['BAZA', 'KANDYDAT (mocno)'];
+          const rows = [];
+          for (const c of data) {
+            const ims = await Promise.all(c.files.map(load)), any = ims.find(Boolean);
+            if (!any) continue;
+            const crop = c.fr === 'phone' ? [0, any.naturalHeight * 0.08, any.naturalWidth, any.naturalHeight * 0.92] : [0, 0, any.naturalWidth, any.naturalHeight];
+            rows.push({ c, ims, crop, h: Math.round(COLW * crop[3] / crop[2]) });
+          }
+          const cv = document.createElement('canvas');
+          cv.width = COLW * 2; cv.height = HEAD + rows.reduce((a, r) => a + r.h + LAB, 0);
+          const g = cv.getContext('2d');
+          g.fillStyle = '#0b0f17'; g.fillRect(0, 0, cv.width, cv.height);
+          g.fillStyle = '#f2f8ff'; g.font = '700 20px sans-serif'; g.textBaseline = 'middle';
+          cols.forEach((v, i) => g.fillText(`${title}: ${v}`, i * COLW + 12, HEAD / 2));
+          let y = HEAD;
+          for (const r of rows) {
+            g.fillStyle = '#9fb2c8'; g.font = '600 15px sans-serif';
+            g.fillText(`${r.c.fr} · wir ${r.c.size === 'small' ? 'mały (T2)' : 'duży (T4)'}`, 12, y + LAB / 2);
+            y += LAB;
+            r.ims.forEach((im, i) => { if (im) { g.imageSmoothingQuality = 'high'; g.drawImage(im, r.crop[0], r.crop[1], r.crop[2], r.crop[3], i * COLW, y, COLW, r.h); } });
+            y += r.h;
+          }
+          return cv.toDataURL('image/png').split(',')[1];
+        }, { data, title: SECTORS[sec][0], COLW: colw });
+        if (b64.length * 0.75 < SHEET_MAX) break;
+        colw = Math.floor(colw * 0.85);
+      }
       fs.writeFileSync(file, Buffer.from(b64, 'base64'));
-      console.log('  sheet ' + path.relative(ROOT, file));
+      out[sec] = { file: path.relative(ROOT, file), MB: +(fs.statSync(file).size / 1048576).toFixed(2), colw };
+      console.log(`  sheet ${out[sec].file} (${out[sec].MB} MB, ${colw} px per column)`);
     }
   } finally { await browser.close(); }
+  return out;
 }
 
-export async function run({ base = null, only = Object.keys(FRAMES), sectors = Object.keys(SECTORS), variants = ['delikatnie', 'srednio', 'mocno'], doSheets = true, doMem = true } = {}) {
-  fs.mkdirSync(SHOTS, { recursive: true });
-  const runs = [...(base ? [['base', path.resolve(base), '']] : []), ...variants.map(v => [v, ROOT, `?objContrast=${v}`])];
-  const roots = {};
-  const metrics = { scenes: {}, memory: {}, errors: {} };
-  for (const [name, root, query] of runs) {
-    const served = roots[root] || (roots[root] = exportedRoot(root, root === ROOT ? 'candidate' : 'base'));
-    const srv = await serve({ root: served });
-    const dir = path.join(SHOTS, name);
-    fs.mkdirSync(dir, { recursive: true });
-    metrics.errors[name] = [];
+async function shoot(url, name, query, shots, sectors, metrics) {
+  const dir = path.join(SHOTS, name);
+  fs.mkdirSync(dir, { recursive: true });
+  metrics.errors[name] = [];
+  const frames = [...new Set(shots.map(x => x.split('-')[0]))];
+  for (const frame of frames) {
+    const g = await session(url, frame, query);
+    const sizes = shots.filter(x => x.startsWith(frame + '-')).map(x => x.split('-')[1]);
     try {
-      for (const frame of only) {
-        const g = await session(srv.url, frame, query);
+      let first = true;
+      for (const sec of sectors) for (const size of sizes) {
+        const facts = await stage(g.page, sec, SIZES[size]);
+        await paintAfterDecode(g.page, first ? 2500 : 300);
+        first = false;
+        if (name !== 'off') await g.page.screenshot({ path: path.join(dir, `${frame}-${size}-${sec}.png`) });
+        metrics.scenes[`${name}|${frame}|${size}|${sec}`] = { ...facts, ...(await measure(g.page)) };
+      }
+      metrics.errors[name].push(...g.errors);
+    } finally { await g.browser.close(); }
+  }
+  if (name === 'off') fs.rmSync(dir, { recursive: true, force: true });
+  console.log(`  ${name}: done (${metrics.errors[name].length} errors)`);
+}
+
+export async function run({ base, shots = SHOT_SET, sectors = Object.keys(SECTORS), doSheets = true, doMem = true, doPop = true, doOff = true } = {}) {
+  if (!base) throw new Error('--root=BASE_DIR is required (the base checkout)');
+  fs.mkdirSync(SHOTS, { recursive: true });
+  const baseRoot = exportedRoot(path.resolve(base), 'base'), candRoot = exportedRoot(ROOT, 'candidate');
+  const bs = await serve({ root: baseRoot }), cs = await serve({ root: candRoot });
+  const metrics = { scenes: {}, memory: {}, proc: {}, popin: null, sheets: null, errors: {} };
+  const results = [];
+  try {
+    await shoot(bs.url, 'base', '', shots, sectors, metrics);
+    await shoot(cs.url, 'kandydat', '', shots, sectors, metrics);
+    if (doOff) await shoot(cs.url, 'off', '?objContrast=off', ['pc-small'], sectors, metrics);
+    if (doMem) {
+      for (const [name, url, q] of [['base', bs.url, ''], ['kandydat', cs.url, ''], ['keep', cs.url, '?objContrast=keep']]) {
+        const g = await session(url, 'phone', q);
         try {
-          if (name !== 'base') {
-            const got = await g.page.evaluate(async () => (await import(document.querySelector('script[type="module"][src]').src)).__qaVariant);
-            if (got !== name) throw new Error(`variant ${name} asked, the page runs ${got}`);
-          }
-          let first = true;
-          for (const sec of sectors) for (const [size, tierIdx] of Object.entries(SIZES)) {
-            const facts = await stage(g.page, sec, tierIdx);
-            await paintAfterDecode(g.page, first ? 2000 : 300);
-            first = false;
-            const file = path.join(dir, `${frame}-${size}-${sec}.png`);
-            await g.page.screenshot({ path: file });
-            const m = await measure(g.page);
-            metrics.scenes[`${name}|${frame}|${size}|${sec}`] = { ...facts, ...m };
-          }
-          if (doMem && frame === only[0]) metrics.memory[name] = await memory(g.page);
-          metrics.errors[name].push(...g.errors);
+          await stage(g.page, 'g', 1); await paintAfterDecode(g.page, 2500);
+          if (name !== 'base') metrics.memory[name] = await memory(g.page);
+          await stage(g.page, 'g', 1); await paintAfterDecode(g.page, 3500);
+          const samples = (flag('proc') ? [procMB(), procMB(), procMB()] : []).filter(v => v != null).sort((a, b) => a - b);
+          metrics.proc[name] = samples.length ? samples[samples.length >> 1] : null;
         } finally { await g.browser.close(); }
       }
-    } finally { srv.server.close(); }
-    console.log(`  ${name}: done (${metrics.errors[name].length} errors) -> ${path.relative(ROOT, dir)}`);
-  }
+    }
+    if (doPop) metrics.popin = await popin(cs.url);
+  } finally { bs.server.close(); cs.server.close(); }
+  if (doSheets) metrics.sheets = await sheets(shots, sectors);
   fs.writeFileSync(path.join(DIR, 'metrics.json'), JSON.stringify(metrics, null, 1));
-  if (doSheets) await sheets(runs.map(r => r[0]), only, sectors);
-  // a summary table: per variant x frame x size, the medians over the sectors
-  const names = runs.map(r => r[0]), rowsOut = [];
   const medOf = (a) => { const s = a.filter(v => v != null).sort((x, y) => x - y); return s.length ? s[s.length >> 1] : null; };
-  for (const n of names) for (const fr of only) for (const size of Object.keys(SIZES)) {
+  const rowsOut = [];
+  for (const n of ['base', 'kandydat']) for (const [fr, size] of shots.map(x => x.split('-'))) {
     const sc = sectors.map(s => metrics.scenes[`${n}|${fr}|${size}|${s}`]).filter(Boolean);
-    rowsOut.push(`${n.padEnd(10)} ${fr.padEnd(5)} ${size.padEnd(5)} edge jadalne ${String(medOf(sc.map(x => x.edgeEdible))).padStart(5)}  edge za duże ${String(medOf(sc.map(x => x.edgeLocked))).padStart(5)}  luma podłogi ${String(medOf(sc.map(x => x.floorLuma))).padStart(5)}  chroma ${String(medOf(sc.map(x => x.floorChroma))).padStart(5)}  przemalowania ${sc.reduce((a, x) => a + x.stillRepaints, 0)}  render ${String(medOf(sc.map(x => x.renderMs))).padStart(5)} ms`);
+    rowsOut.push(`${n.padEnd(9)} ${fr.padEnd(5)} ${size.padEnd(5)} edge jadalne ${String(medOf(sc.map(x => x.edgeEdible))).padStart(5)}  edge za duże ${String(medOf(sc.map(x => x.edgeLocked))).padStart(5)}  luma podłogi ${String(medOf(sc.map(x => x.floorLuma))).padStart(5)}  chroma ${String(medOf(sc.map(x => x.floorChroma))).padStart(5)}  przemalowania ${sc.reduce((a, x) => a + x.stillRepaints, 0)}  render ${String(medOf(sc.map(x => x.renderMs))).padStart(5)} ms`);
   }
-  fs.writeFileSync(path.join(DIR, 'summary.txt'), rowsOut.join('\n') + '\n\nmemory: ' + JSON.stringify(metrics.memory, null, 1) + '\n');
-  console.log(rowsOut.join('\n'));
-  console.log('memory: ' + JSON.stringify(metrics.memory));
-  const results = [];
+  const extra = '\n\nmemory: ' + JSON.stringify(metrics.memory, null, 1) + '\nproc private MB (phone, Galeria, 3 px): ' + JSON.stringify(metrics.proc) + '\npop-in: ' + JSON.stringify(metrics.popin) + '\nsheets: ' + JSON.stringify(metrics.sheets) + '\n';
+  fs.writeFileSync(path.join(DIR, 'summary.txt'), rowsOut.join('\n') + extra);
+  console.log(rowsOut.join('\n') + extra);
   const all = Object.entries(metrics.scenes);
-  results.push(report('objcontrast1: 0 chunk repaints over still frames (every variant, frame, sector)', all.every(([, s]) => s.stillRepaints === 0), all.filter(([, s]) => s.stillRepaints).map(([k, s]) => `${k}: ${s.stillRepaints}`).join('; ') || 'all 0'));
+  results.push(report('objcontrast1: 0 chunk repaints over still frames (base, candidate, every frame and sector)', all.every(([, s]) => s.stillRepaints === 0), all.filter(([, s]) => s.stillRepaints).map(([k, s]) => `${k}: ${s.stillRepaints}`).join('; ') || 'all 0'));
   results.push(report('objcontrast1: no runtime errors', Object.values(metrics.errors).every(e => !e.length), JSON.stringify(metrics.errors).slice(0, 400)));
   results.push(report('objcontrast1: every staged frame shows edible and locked objects', all.every(([, s]) => s.nEdible > 0 && s.nLocked > 0), all.filter(([, s]) => !(s.nEdible > 0 && s.nLocked > 0)).map(([k]) => k).join('; ') || 'all'));
-  for (const v of variants) {
-    const cand = all.filter(([k]) => k.startsWith(v + '|')), b = all.filter(([k]) => k.startsWith('base|'));
-    if (!b.length) continue;
-    const mE = medOf(cand.map(([, s]) => s.edgeEdible)), bE = medOf(b.map(([, s]) => s.edgeEdible));
-    results.push(report(`objcontrast1: ${v} edible edge contrast above the base (median ${mE} vs ${bE})`, mE > bE, `${mE} vs ${bE}`));
-  }
+  const cand = all.filter(([k]) => k.startsWith('kandydat|')), bas = all.filter(([k]) => k.startsWith('base|'));
+  const mE = medOf(cand.map(([, s]) => s.edgeEdible)), bE = medOf(bas.map(([, s]) => s.edgeEdible));
+  results.push(report(`objcontrast1: candidate edible edge contrast above the base (median ${mE} vs ${bE})`, mE > bE, `${mE} vs ${bE}`));
+  if (doOff) {
+    const offs = all.filter(([k]) => k.startsWith('off|')), bad = offs.filter(([k, s]) => { const b = metrics.scenes[k.replace(/^off/, 'base')]; return !b || b.hash !== s.hash; });
+    results.push(report('objcontrast1 OFF: with ?objContrast=off the candidate draws every staged PC frame pixel-identical to the base (nothing but the contrast changed)', offs.length > 0 && !bad.length, bad.map(([k]) => k).join('; ') || `${offs.length} frames equal`));
+  } else results.push(report('objcontrast1 OFF', true, 'NOT RUN: --nooff'));
+  if (doMem) {
+    const k = metrics.memory.kandydat || {}, ok = ['q2', 'q3'].every(q => k[q] && k[q].allOutlined && k[q].released === 21 && k[q].netMB < 0 && k[q].longestSliceMs <= 8);
+    results.push(report('objcontrast1 MEM: all 21 outlined at 2 px and 3 px, every bitmap released, net memory (copies - bitmaps) below 0, no slice of work over 8 ms', ok, JSON.stringify({ q2: k.q2, q3: k.q3 })));
+  } else results.push(report('objcontrast1 MEM', true, 'NOT RUN: --nomem'));
+  if (doPop) {
+    const p = metrics.popin || {};
+    results.push(report('objcontrast1 POP: a real phone round outlines the kinds of its first frame and then all 21, no slice over 8 ms', p.firstMs != null && p.allMs != null && p.longestSliceMs <= 8, JSON.stringify(p)));
+  } else results.push(report('objcontrast1 POP', true, 'NOT RUN: --nopopin'));
   return results;
 }
 
 if (isMain(import.meta.url)) {
   const list = (k, d) => { const v = opt(k, null); return v ? v.split(',') : d; };
-  run({ base: opt('root', null), only: list('only', undefined), sectors: list('sectors', undefined), variants: list('variants', undefined), doSheets: !flag('nosheets'), doMem: !flag('nomem') })
-    .then((r) => process.exit(r.every(x => x.ok !== false && x !== false) ? 0 : 1), (e) => { console.error(e); process.exit(1); });
+  run({ base: opt('root', null), shots: list('shots', undefined), sectors: list('sectors', undefined), doSheets: !flag('nosheets'), doMem: !flag('nomem'), doPop: !flag('nopopin'), doOff: !flag('nooff') })
+    .then((r) => process.exit(r.every(x => x.ok) ? 0 : 1), (e) => { console.error(e); process.exit(1); });
 }

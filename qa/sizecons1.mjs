@@ -294,7 +294,10 @@ export async function run({ base, only, seeds, reps, profiles, tag }) {
       check('SC-CONTRACT-scope: the Arena curve is read only by Hole.growUnits() and the rivals\' passive growth; Campaign sets its radius from radiusForUnits()', (src.match(/arenaRadiusForUnits\(arenaUnitsForRadius\(/g) || []).length === 2 && /this\.player\.setRadius\(radiusForUnits\(this\.mission\.growthUnits\)\)/.test(src), {});
     }
     if (['contract', 'geom', 'gate', 'surge', 'start', 'spawn', 'daily'].some(s => only.includes(s))) {
-      const S = {}; for (const v of ['BEFORE', 'FINAL']) S[v] = await session(urls[v], 'pc');
+      // GG-OBJ-CONTRAST-01: FINAL runs with ?objContrast=off (loopback QA switch: the base look). The default look outlines every Arena
+      // bitmap (a contour around the art), which the geom section would count as picture length; the size contract is about the art.
+      // The logic sections (gate, surge, start, spawn, daily) do not depend on it. The outlined lengths are printed after SC-GEOM (info).
+      const S = {}; for (const v of ['BEFORE', 'FINAL']) S[v] = await session(urls[v] + (v === 'FINAL' ? '?objContrast=off' : ''), 'pc');
       try {
         if (only.includes('contract') || only.includes('gate')) {
           const G = { BEFORE: await gates(S.BEFORE.page), FINAL: await gates(S.FINAL.page) }; results.data.gate = G;
@@ -323,6 +326,12 @@ export async function run({ base, only, seeds, reps, profiles, tag }) {
           const order = (rows, key) => [2, 3, 4, 5].every(t => Math.max(...rows.filter(r => r.tier === t).map(r => r[key])) < Math.min(...rows.filter(r => r.tier === t + 1).map(r => r[key])));
           check('SC-GEOM-order: FINAL keeps the tiers in order (every T(n) radius and picture smaller than every T(n+1))', order(Fn, 'r') && order(Fn, 'L'), [2, 3, 4, 5, 6].map(t => [t, Fn.filter(r => r.tier === t).map(r => r.r + '/' + r.L)]));
           check('SC-GEOM-bitmap: FINAL draws every kind from its approved bitmap at the new radius', Fn.every(r => r.bitmap), Fn.filter(r => !r.bitmap).map(r => r.kind));
+          { // the outlined look (default), info only: the dark contour adds to L
+            const g2 = await session(urls.FINAL, 'pc');
+            try { const On = geomTable({ BEFORE: all.BEFORE, FINAL: await measurePage(g2.page, RADII) }).filter(r => r.variant === 'FINAL'); results.data.geomOutlined = On;
+              console.log('outlined (default look, not gated): L/disc at the last locked radius ' + Math.min(...On.map(r => r.L_over_body_lockEnd)).toFixed(3) + '-' + Math.max(...On.map(r => r.L_over_body_lockEnd)).toFixed(3) + ', at unlock ' + Math.min(...On.map(r => r.L_over_body_unlock)).toFixed(3) + '-' + Math.max(...On.map(r => r.L_over_body_unlock)).toFixed(3) + ' (art: ' + Math.min(...Fn.map(r => r.L_over_body_unlock)).toFixed(3) + '-' + Math.max(...Fn.map(r => r.L_over_body_unlock)).toFixed(3) + ')');
+            } finally { await g2.browser.close(); }
+          }
         }
         if (only.includes('surge')) {
           const SU = { BEFORE: await surges(S.BEFORE.page), FINAL: await surges(S.FINAL.page) }; results.data.surge = SU;
