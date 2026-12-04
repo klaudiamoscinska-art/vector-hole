@@ -253,9 +253,15 @@ ma od v22 — kolejne rundy i próby misji startują od razu).
   pierścień zostaje na wyglądzie wektorowym (gfx 0, bitmapa jeszcze niezdekodowana). Plakietka blokady bez zmian. Na małych oknach
   (zestaw bitmap 2 px) kontur ma co najmniej 4 px bitmapy (2 jednostki świata), rant 3 px (1,5 jednostki); w oknie CrazyGames
   800×450 to ok. 1 px ekranu, więc zysk jest tam mały (kontrast krawędzi jadalnych 45 → 51, na komputerze 33 → 183). Kontur pojawia się
-  po zdekodowaniu bitmapy, najpierw na rodzajach z kadru (ok. 0,85–1,0 s od startu rundy na telefonie w teście, wszystkie 21 rodzajów
-  ok. 1,3–1,5 s); wcześniej obiekt rysuje się bez konturu. Obrys powiększa widoczną sylwetkę (T2–T6 do ×1,16, T1 ×1,12–1,23; przy odblokowaniu obiekt z obrysem ma 0,92–1,01
-  dysku wiru zamiast 0,86–0,94) — reguły rozmiaru (SCALE-FIX, size consistency) dotyczą grafiki bez obrysu. Siły w jednej stałej `OBJECT_CONTRAST`, bez przełącznika dla gracza.
+  po zdekodowaniu bitmapy, najpierw na rodzajach z kadru (ok. 1,1–1,2 s od startu rundy na telefonie w teście, wszystkie 21 rodzajów
+  ok. 2,0–2,4 s); wcześniej obiekt rysuje się bez konturu (kontur liczony jest w kawałkach ≤ 4 ms, jeden na klatkę). **Kontur jest wliczony
+  w rozmiar** (decyzja właścicielki, runda 3): obiekt razem z konturem i rantem zajmuje na ekranie tyle, co sama grafika — jego
+  postrzegany rozmiar (P, miara SCALE-FIX) jest równy grafice bez obrysu (±2%, T1 też), a grafika w środku jest odpowiednio mniejsza
+  (T2–T6 ×0,75–0,95, T1 ×0,59–0,85). Szerokości konturu i rantu na ekranie zostają jak w „mocno” (kopia ma je szersze o 1/skala);
+  wyjątek: bardzo mały obiekt (T1 na zestawie 2 px), którego grafika zmalałaby poniżej ×0,7 — tam kontur jest węższy albo bez
+  poszerzenia. Przy odblokowaniu obiekt z obrysem ma 0,80–0,92 dysku wiru (sama grafika 0,86–0,94). Cienkie obiekty (latarnia,
+  węzeł, ławka) są przez kontur grubsze, więc ich dłuższy bok jest do ~9% (zablokowane) / ~13% (jadalne) krótszy niż samej grafiki.
+  Hitbox, promienie, zasięg i jedzenie bez zmian. Siły w jednej stałej `OBJECT_CONTRAST`, bez przełącznika dla gracza.
   Kampania, menu, gfx 0 (obiekty wektorowe) bez zmian.
 - **Skok wzrostu i rozmiary obiektów Areny (GG-SIZE-CONSISTENCY-01, wariant B; Arena i Wyzwanie dnia):** jadalność T2–T6 to
   próg tieru, a wewnątrz tieru wir rósł ×1,31–1,67 — przez 13–84% tieru wyglądał na większy od obiektów, których jeszcze nie
