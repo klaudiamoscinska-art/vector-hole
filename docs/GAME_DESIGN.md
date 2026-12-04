@@ -243,15 +243,20 @@ ma od v22 — kolejne rundy i próby misji startują od razu).
   w nowej skali (RNG, liczba i rodzaje obiektów, promienie bez zmian). Wariant A (obraz = 0,88 wiru przy progu, ×1,21–2,0)
   odrzucony: obrazy daleko poza hitboxem i +38% czasu klatki w gęstej scenie telefonu.
 - **Kontrast obiektów Areny (GG-OBJ-CONTRAST-01, tylko wygląd; Arena i Wyzwanie dnia):** malowane działki były jasne i w tych
-  samych neonach co obiekty (różowa skrzynia znikała na różowej działce). (T) Każda malowana działka Areny (Plac, Dachy, Port, Park,
-  Galeria, Rdzeń) jest przy malowaniu kawałka podłogi raz przygaszona ku nocnemu granatowi i częściowo odbarwiona (jasność pikseli
-  zostaje); jezdnie, chodniki, krawężniki, latarnie, napisy dzielnic i pierścienie Rdzenia bez zmian. (O) Obiekt-bitmapa ma ciemny
-  kontur przy sylwetce. (J) Obiekt, który wir gracza może zjeść teraz (ta sama bramka co jedzenie, z SZAŁEM), ma dodatkowo cienki
-  jasny rant na zewnątrz konturu — w kolorze klasy rozjaśnionym ku bieli (barwa klasy zostaje, jasność odcina go od działki w tym
-  samym kolorze); za duży — sam ciemny kontur. Rant zastępuje pulsujący pierścień „mogę zjeść” na obiektach-bitmapach (jeden znak,
-  nie dwa); pierścień zostaje na wyglądzie wektorowym (gfx 0, bitmapa jeszcze niezdekodowana). Plakietka blokady bez zmian. Siły w
-  jednej stałej `OBJECT_CONTRAST`; trzy warianty (delikatnie / średnio / mocno) do wyboru przez właścicielkę, w grze jeden (średnio),
-  bez przełącznika dla gracza. Kampania, menu, gfx 0 (obiekty wektorowe) bez zmian.
+  samych neonach co obiekty (różowa skrzynia znikała na różowej działce). Wybrany zestaw: **mocno** (decyzja właścicielki
+  2026-12-04, po porównaniu z „delikatnie” i „średnio”). (T) Każda malowana działka Areny (Plac, Dachy, Port, Park, Galeria, Rdzeń)
+  jest przy malowaniu kawałka podłogi raz przygaszona ku nocnemu granatowi (42%) i w 55% odbarwiona (jasność pikseli zostaje);
+  jezdnie, chodniki, krawężniki, latarnie, napisy dzielnic i pierścienie Rdzenia bez zmian. (O) Obiekt-bitmapa ma ciemny kontur
+  przy sylwetce. (J) Obiekt, który wir gracza może zjeść teraz (ta sama bramka co jedzenie, z SZAŁEM), ma dodatkowo jasny rant na
+  zewnątrz konturu — w kolorze klasy rozjaśnionym ku bieli (barwa klasy zostaje, jasność odcina go od działki w tym samym kolorze);
+  za duży — sam ciemny kontur. Rant zastępuje pulsujący pierścień „mogę zjeść” na obiektach-bitmapach (jeden znak, nie dwa);
+  pierścień zostaje na wyglądzie wektorowym (gfx 0, bitmapa jeszcze niezdekodowana). Plakietka blokady bez zmian. Na małych oknach
+  (zestaw bitmap 2 px) kontur ma co najmniej 4 px bitmapy (2 jednostki świata), rant 3 px (1,5 jednostki); w oknie CrazyGames
+  800×450 to ok. 1 px ekranu, więc zysk jest tam mały (kontrast krawędzi jadalnych 45 → 51, na komputerze 33 → 183). Kontur pojawia się
+  po zdekodowaniu bitmapy, najpierw na rodzajach z kadru (ok. 0,85–1,0 s od startu rundy na telefonie w teście, wszystkie 21 rodzajów
+  ok. 1,3–1,5 s); wcześniej obiekt rysuje się bez konturu. Obrys powiększa widoczną sylwetkę (T2–T6 do ×1,16, T1 ×1,12–1,23; przy odblokowaniu obiekt z obrysem ma 0,92–1,01
+  dysku wiru zamiast 0,86–0,94) — reguły rozmiaru (SCALE-FIX, size consistency) dotyczą grafiki bez obrysu. Siły w jednej stałej `OBJECT_CONTRAST`, bez przełącznika dla gracza.
+  Kampania, menu, gfx 0 (obiekty wektorowe) bez zmian.
 - **Skok wzrostu i rozmiary obiektów Areny (GG-SIZE-CONSISTENCY-01, wariant B; Arena i Wyzwanie dnia):** jadalność T2–T6 to
   próg tieru, a wewnątrz tieru wir rósł ×1,31–1,67 — przez 13–84% tieru wyglądał na większy od obiektów, których jeszcze nie
   mógł zjeść (wir rysuje nieprzezroczysty dysk do 1,07 R). Teraz:

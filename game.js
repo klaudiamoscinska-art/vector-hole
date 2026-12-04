@@ -7349,7 +7349,9 @@ const OBJECT_RASTER = {
     this.imgs[q][kind] = im;
     im.onerror = () => { im.failed = true; };
     // the set just switched to is whole: the set it replaced is dropped (only one is held when nothing is changing)
-    im.onload = () => { this.settle(); objectContrastQueue(im, kind); };   // GG-OBJ-CONTRAST-01: its outlined copies, off the frame
+    // GG-OBJ-CONTRAST-01: its outlined copies, off the frame; the handlers go once it loaded (the release below swaps the source,
+    // and a held Image keeps no listener whether it was outlined yet or not: a steady listener count, qa/perf1.mjs long session)
+    im.onload = () => { im.onload = im.onerror = null; this.settle(); objectContrastQueue(im, kind); };
     im.src = OBJECT_RASTER_SRC[q][kind];
     return im;
   },
@@ -7440,6 +7442,8 @@ function objectContrastQueue(img, kind) {
 }
 function objectContrastStep() {
   objectContrastTimer = 0;
+  // the pause sheet stays idle (qa/perf1.mjs: CPU < 10 %): while the round is paused the work waits for play, checked 4x a second
+  if (typeof window !== 'undefined' && window.game && window.game.paused) { if (OBJECT_CONTRAST_QUEUE.length) objectContrastTimer = setTimeout(objectContrastStep, 250); return; }
   const job = OBJECT_CONTRAST_QUEUE[0];
   if (job) {
     const [img, kind] = job, t0 = performance.now();
@@ -7482,12 +7486,14 @@ function objectContrastCopy(img, kind, edible) {
   } else objectContrastQueue(img, kind);
   return null;
 }
-/** Both copies made: the bitmap's own pixels are not drawn any more (every in-game draw passes `edible`), so the Image lets them go;
- *  OBJECT_RASTER.ready() counts it as ready through its copies. */
+/** Both copies made: the bitmap's own pixels are not drawn any more (every in-game draw passes `edible`), so the Image lets them go:
+ *  its source becomes a 1x1 transparent GIF (removing `src` instead kept every dropped Image and its copies alive in Chromium -- +42
+ *  Images and ~100 canvases per qa/perf1.mjs long-session cycle). OBJECT_RASTER.ready() counts it as ready through its copies. */
+const OBJECT_RELEASED_SRC = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 function objectRasterRelease(img) {
   img.onload = img.onerror = null;
   img.ggReleased = true;
-  img.removeAttribute('src');
+  img.src = OBJECT_RELEASED_SRC;
   OBJECT_CONTRAST_STATS.released++;
 }
 /** Work buffers shared by the outline builds of one queue run (one build at a time), dropped when the queue is empty. */
