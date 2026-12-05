@@ -16,8 +16,9 @@
 //   render ms: mean Game.render() wall time over 30 frames (machine-dependent, informative only: perf1 --bench is the measure).
 // Checks: OFF = the candidate with ?objContrast=off (loopback QA switch) draws every staged PC frame pixel-identical to the base (nothing
 // else changed); MEM = copies vs the bitmaps they replace at 2 px / 3 px with the release on (default) and off (?objContrast=keep), plus the
-// renderer processes' private memory (Windows, informative); POP = a real round with the real clock: time until the kinds in the first
-// frame and until all 21 kinds are outlined, the longest slice of outline work (<= 8 ms).
+// renderer processes' private memory (Windows, informative); MEM runs on Miasto, so the copies are made in idle time (round 4); POP = a
+// real round with the real clock, started as soon as the menu is up (the worst case since round 4: what the menu did not outline yet is
+// made in the round's frames): time until the kinds in the first frame and until all 21 kinds are outlined, the longest slice (<= 8 ms).
 // Output: qa/out/20261204-obiekty-kontrast<tag>/zrzuty-final/<base|kandydat>/<frame>-<size>-<sector>.png, final-<strefa>.png (< 5 MB),
 // metrics.json, summary.txt
 import fs from 'node:fs';

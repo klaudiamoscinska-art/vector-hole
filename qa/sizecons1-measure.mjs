@@ -83,7 +83,7 @@ export async function measurePage(page, radii, edible) {
     // ---- objects
     for (const k of Object.keys(KIND_TIER)) m.__qaRaster.get(k, KR[k] || T[kindTier[k]].minR);
     await new Promise(r => setTimeout(r, 1500));
-    if (edible !== undefined) for (let i = 0; i < 300; i++) {   // the outlined copies: one slice of work per animation frame
+    if (edible !== undefined) for (let i = 0; i < 300; i++) {   // the outlined copies: made in slices, in idle time outside a round
       if (Object.keys(KIND_TIER).every(k => { const b = m.__qaRaster.get(k, KR[k] || T[kindTier[k]].minR); return b && b.img.ggContrast; })) break;
       await new Promise(r => setTimeout(r, 50));
     }

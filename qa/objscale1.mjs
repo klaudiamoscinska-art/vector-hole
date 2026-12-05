@@ -135,7 +135,7 @@ async function drawn(page, edible) {   // edible (GG-OBJ-CONTRAST-01, the candid
       const d = c.getImageData(0, 0, cv.width, cv.height).data; let a = 0, x0 = 1e9, x1 = -1, y0 = 1e9, y1 = -1;
       for (let j = 0; j < cv.height; j++) for (let i = 0; i < cv.width; i++) if (d[(j * cv.width + i) * 4 + 3] > 170) { a++; if (i < x0) x0 = i; if (i > x1) x1 = i; if (j < y0) y0 = j; if (j > y1) y1 = j; }
       const E = Math.max(x1 + 1 - x0, y1 + 1 - y0) / S / 2, V = Math.sqrt(a / (S * S) / Math.PI);
-      return { P: Math.sqrt(E * V), reach: Math.max(Math.abs(x0 / S - H), Math.abs((x1 + 1) / S - H), Math.abs(y0 / S - H), Math.abs((y1 + 1) / S - H)) / r, hash: fnv(d) };
+      return { P: Math.sqrt(E * V), L: E * 2, reach: Math.max(Math.abs(x0 / S - H), Math.abs((x1 + 1) / S - H), Math.abs(y0 / S - H), Math.abs((y1 + 1) / S - H)) / r, hash: fnv(d) };
     };
     const out = { gfx2: {}, gfx0: {}, campaign: {} };
     g.applyGfx(2); m.__qaRaster.setMax(3); m.__qaRaster.switchTo(3);
@@ -146,6 +146,7 @@ async function drawn(page, edible) {   // edible (GG-OBJ-CONTRAST-01, the candid
     for (const k of kinds) { out.gfx2[k] = one(k, ro); out.campaign[k] = one(k, {}); }
     out.bitmapReady = kinds.every(k => !!m.__qaRaster.get(k, T[kindTier[k]].minR));
     if (edible !== undefined) out.outlinedAll = kinds.every(k => { const b = m.__qaRaster.get(k, T[kindTier[k]].minR); return !!(b && b.img.ggContrast); });
+    if (edible !== undefined) { out.k = {}; for (const k of kinds) { const b = m.__qaRaster.get(k, T[kindTier[k]].minR), st = b && b.img.ggContrast; if (st && st.eat && st.big) out.k[k] = [st.eat.k, st.big.k]; } }
     g.applyGfx(0);
     for (const k of kinds) out.gfx0[k] = one(k, ro);
     g.applyGfx(2);
@@ -507,18 +508,24 @@ export async function run({ base, only = ['rule', 'draw', 'signal', 'layout', 's
     for (const p of ['gfx2', 'gfx0']) for (const k of Object.keys(KINDS)) for (const Con of [C, data.cand.Don, data.cand.DonE].filter(Boolean)) { const r = data.cand.M ? data.cand.M.kinds[k].r : 20; if (Con[p][k].reach * r > 2 * r + 30) reach.push(`${p} ${k} ${Con[p][k].reach.toFixed(2)} r`); }
     check('SF-DRAW-cull: every picture stays inside the view test margin (2 r + 30, isInView) -- no pop at the screen edge', reach.length === 0, { reach });
     if (data.cand.Don) { // round 3: the contour counts in the size -- the outlined pictures keep the same contract
-      const od = [], o1 = [], line = [];
-      for (const [look, O] of [['locked', data.cand.Don], ['edible', data.cand.DonE]]) {
-        for (const k of Object.keys(KINDS)) { const got = O.gfx2[k].P / C.gfx2[k].P; if (Math.abs(got - 1) > 0.04) od.push(`${look} ${k}: x${got.toFixed(3)}`); }
-        for (const k of T1) { const got = O.gfx2[k].P / B.gfx2[k].P; if (Math.abs(got - 1) > 0.04) o1.push(`${look} ${k}: x${got.toFixed(3)}`); }
-        const g = Object.keys(KINDS).map(k => O.gfx2[k].P / C.gfx2[k].P), g1 = T1.map(k => O.gfx2[k].P / C.gfx2[k].P);
-        line.push(`${look}: T2-T6 x${Math.min(...g).toFixed(3)}-x${Math.max(...g).toFixed(3)}, T1 x${Math.min(...g1).toFixed(3)}-x${Math.max(...g1).toFixed(3)}`);
+      // round 4 (the owner): an edible picture keeps the art's perceived size P (+-4 %), a locked one (too big) its longer side L --
+      // one-sided: never shorter than the art (-1 % for the measure), at most 5 % longer (the locked copy keeps the art's soft edge,
+      // alpha > 60, up to 3 % past its opaque edge, see objectContrastWork(); read here at alpha > 170 the art's soft side is ~1 % shorter)
+      const od = [], o1 = [], line = [], off = (M, got) => M === 'P' ? Math.abs(got - 1) > 0.04 : got < 0.99 || got > 1.05;
+      for (const [look, O, M] of [['locked', data.cand.Don, 'L'], ['edible', data.cand.DonE, 'P']]) {
+        for (const k of Object.keys(KINDS)) { const got = O.gfx2[k][M] / C.gfx2[k][M]; if (off(M, got)) od.push(`${look} ${k}: ${M} x${got.toFixed(3)}`); }
+        for (const k of T1) { const got = O.gfx2[k][M] / B.gfx2[k][M]; if (off(M, got)) o1.push(`${look} ${k}: ${M} x${got.toFixed(3)}`); }
+        const g = Object.keys(KINDS).map(k => O.gfx2[k][M] / C.gfx2[k][M]), g1 = T1.map(k => O.gfx2[k][M] / C.gfx2[k][M]);
+        line.push(`${look} (${M}): T2-T6 x${Math.min(...g).toFixed(3)}-x${Math.max(...g).toFixed(3)}, T1 x${Math.min(...g1).toFixed(3)}-x${Math.max(...g1).toFixed(3)}`);
       }
       // the table itself is SF-DRAW-scale's (art vs base); the outlined picture must take what the candidate's art takes
       check('SF-DRAW-outlined-ready: every kind drawn from its outlined copies, locked and edible look (else the checks below would measure the art)', data.cand.Don.outlinedAll && data.cand.DonE.outlinedAll, { locked: data.cand.Don.outlinedAll, edible: data.cand.DonE.outlinedAll });
-      check('SF-DRAW-scale-outlined: the outlined T2-T6 picture (gfx 2, locked and edible look) keeps the art picture size (P +-4 %)', od.length === 0, { od });
-      check('SF-DRAW-T1-outlined: the outlined T1 (fragment, kapsula; locked and edible look) keeps the base picture size (P +-4 %)', o1.length === 0, { o1 });
-      console.log('outlined vs art (gfx 2, P outlined / P art): ' + line.join('; '));
+      check('SF-DRAW-scale-outlined: the outlined T2-T6 picture (gfx 2) keeps the art picture size: edible look P +-4 %, locked look L (the longer side) x0.99-x1.05', od.length === 0, { od });
+      check('SF-DRAW-T1-outlined: the outlined T1 (fragment, kapsula) keeps the base picture size: edible look P +-4 %, locked look L x0.99-x1.05', o1.length === 0, { o1 });
+      console.log('outlined vs art (gfx 2, outlined / art): ' + line.join('; '));
+      // the art inside the contour changes size when an object unlocks (locked copy -> edible copy): k_eat / k_big, 3 px set (informative)
+      const K = data.cand.DonE.k || {};
+      console.log('unlock jump (art inside, 3 px, k_eat / k_big): ' + Object.keys(K).map(k => `${k} x${(K[k][0] / K[k][1]).toFixed(3)}`).join(', '));
     }
     results.draw = { base: B, cand: C, candOutlined: data.cand.Don || null, candOutlinedEdible: data.cand.DonE || null };
   }

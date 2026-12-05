@@ -7,7 +7,8 @@
 //         draw count, for 3 seeds + Daily; every one of the 240 campaign missions' entities
 //  - OR-3 fallback = the base: broken images, gfx 0, and the first paint before any decode draw pixel-identical frames to the base
 //  - OR-4 selective cache: a decode replaces no sprite-cache entry and no floor chunk; quality 0 drops both bitmap sets; a switch keeps one set
-//  - OR-5 only the Arena's WorldObject asks for a bitmap: Campaign missions and the menu load none and draw frames identical to the base
+//  - OR-5 only the Arena's WorldObject asks for a bitmap: Campaign missions load none and draw frames identical to the base (since
+//    GG-OBJ-CONTRAST-01 round 4 the menu decodes the next Arena round's set ahead, OBJECT_RASTER.prewarm(): counted before the missions)
 //  - OR-6 the raster flag appears exactly where the Arena draws a WorldObject (static check of game.js)
 // Usage: node qa/objraster2.mjs --base=../vh-objr-base [--pack=DIR]
 import fs from 'node:fs';
@@ -222,6 +223,10 @@ export async function run(url, baseUrl, pack) {
     const r = await s.page.evaluate(async () => {
       const m = await import(document.querySelector('script[type="module"][src]').src);
       const gm = window.game, out = {};
+      // what the menu decoded ahead for the next Arena round (GG-OBJ-CONTRAST-01 round 4; none in the base): settled first, not the missions'
+      const held = () => m.__qaRaster ? Object.keys(m.__qaRaster.imgs[3]).length + Object.keys(m.__qaRaster.imgs[2]).length : 0;
+      for (let i = 0, last = -1, same = 0; i < 100 && same < 6; i++) { await new Promise(r => setTimeout(r, 250)); const h = held(); same = h === last ? same + 1 : 0; last = h; }
+      out.menu = held();
       const hash = () => { const c = gm.canvas, d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let a = 0x811c9dc5; for (let i = 0; i < d.length; i++) a = Math.imul(a ^ d[i], 16777619); return (a >>> 0).toString(16); };
       const real = window.__realNow || (window.__realNow = performance.now.bind(performance));
       gm.applyGfx(2);
@@ -237,7 +242,7 @@ export async function run(url, baseUrl, pack) {
         for (let k = 0; k < 6; k++) gm.renderCampaign(600);
         out[idx] = hash(); performance.now = real;
       }
-      out.requested = Object.keys(m.__qaRaster ? m.__qaRaster.imgs[3] : {}).length + Object.keys(m.__qaRaster ? m.__qaRaster.imgs[2] : {}).length;
+      out.requested = held() - out.menu;
       return out;
     });
     await s.browser.close();
@@ -246,7 +251,7 @@ export async function run(url, baseUrl, pack) {
   await g.browser.close();
   const cA = await camp(exp.url), cB = await camp(expBase.url);
   const sameC = [0, 11, 23, 55].every(k => cA[k] === cB[k] && cA[k]);
-  results.push(report('OR-5 Campaign (missions 1, 12, 24, 56: frames) draws no bitmap, requests none, and is pixel-identical to the base', sameC && cA.requested === 0, `${JSON.stringify(cA)} vs ${JSON.stringify(cB)}`));
+  results.push(report('OR-5 Campaign (missions 1, 12, 24, 56: frames) draws no bitmap, requests none (beyond what the menu decoded ahead), and is pixel-identical to the base', sameC && cA.requested === 0, `${JSON.stringify(cA)} vs ${JSON.stringify(cB)}`));
 
   // OR-7 (VISUAL-FIX-01): the ground base under a bitmap: contact shadow + class light + thin tier ring, from stamps
   const g7 = await session(exp.url, 'pc');

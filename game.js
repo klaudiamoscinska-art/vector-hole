@@ -7368,9 +7368,23 @@ const OBJECT_RASTER = {
    *  the size from flickering at the limit. */
   fit(density) {
     OBJECT_T1.density = density;   // GG-OBJECTS-FIX-03: the T1 ground canvas follows it (t1Entry())
+    this.pick(density);
+  },
+  pick(density) {
     if (this.max !== 3) return;
     const want = this.q === 3 ? (density < 1.8 ? 2 : 3) : (density >= 2.1 ? 3 : 2);
     if (want !== this.q) this.switchTo(want);
+  },
+  /** GG-OBJ-CONTRAST-01 (round 4): with no round on, the set the next Arena round starts with (`density` = its starting pixel density,
+   *  Game.prewarmObjects(); the size picked as fit() would) is decoded ahead, T1 kinds first, a few ms apart like get()'s warm-up, so
+   *  its outlined copies are made in the menu's idle time (objectContrastPhase()), not in the round's frames. Only with the outlines on:
+   *  without them the bitmaps load as before, on the first round's first draw. */
+  prewarm(density) {
+    if (!this.max || !OBJECT_CONTRAST_ON || typeof Image !== 'function') return;
+    this.pick(density);
+    const q = this.q;
+    this.warming = true;
+    OBJECT_CONTRAST_RANK.forEach((k, i) => { if (!this.imgs[q][k]) setTimeout(() => { if (this.q === q && !this.imgs[q][k]) this.load(q, k); }, i * 25); });
   },
   switchTo(q) {
     if (q === this.q) return;
@@ -7393,8 +7407,10 @@ const OBJECT_RASTER = {
  *      Widths are in "units" of 0.55 + 0.012 r world units (a bigger kind is seen at a smaller zoom); the 2 px set, which low-density
  *      screens use, keeps at least minDark2 / minLight2 bitmap px (~2 / 1.5 device px at 1 device px per world unit). Built once per
  *      bitmap into two cropped copies drawn INSTEAD of the bitmap (objectContrastCopy()): 0 extra drawImage per object. The contour
- *      counts in the size (round 3): a copy is drawn k smaller so that it takes what the bare art took (objectContrastWork()). The
- *      copies are made after the bitmap decoded, one slice of <= 4 ms per animation frame, the kinds a frame asked for first;
+ *      counts in the size (round 3): a copy is drawn k smaller so that it takes what the bare art took -- an edible one its perceived
+ *      size P, a locked one its longer side L (round 4; objectContrastWork()). The copies are made after the bitmap decoded, in
+ *      slices of <= 4 ms: in the menu's idle time, the next round's set decoded ahead (round 4, OBJECT_RASTER.prewarm()); in a round
+ *      only what a round that began too early still lacks, one slice per animation frame, the kinds a frame asked for first;
  *      until then the bitmap is drawn as it is. Once both copies exist the bitmap itself is released (objectRasterRelease()): the
  *      cropped copies take less memory than the whole sprite canvas they replace.
  *  (J) the light rim is the "you can eat this" mark: an object the player's vortex may eat now (Game.holeCanEat(), the eat gate itself,
@@ -7417,7 +7433,8 @@ const OBJECT_CONTRAST_ON = OBJECT_CONTRAST_MODE !== 'off';
  *  slice of work (the main thread is never held longer), bytes of the copies made (a dropped bitmap set takes its copies with it). */
 const OBJECT_CONTRAST_STATS = { builds: 0, ms: 0, maxMs: 0, maxSlice: 0, bytes: 0, released: 0 };
 const OBJECT_CONTRAST_KMIN = 0.7;   // the smallest scale of an outlined copy (its bands are made up to 1 / 0.7 wider)
-const OBJECT_CONTRAST_SLICE = 4;   // ms of outline work per animation frame: one slice a frame, never two
+const OBJECT_CONTRAST_SLICE = 4;   // ms of outline work per slice: in a menu's idle time, or one slice per animation frame in a round
+const OBJECT_CONTRAST_IDLE_WAIT = 50;   // ms a menu slice waits for idle time at most: a menu that never idles (a slow phone) still gets one slice per ~50 ms
 const OBJECT_CONTRAST_INK = [4, 8, 14];   // the night ink of the lot toning (toned() / TONE_INK)
 /** kind -> its class color (TIERS), the light rim's hue. */
 const OBJECT_KIND_COLOR = (() => {
@@ -7425,32 +7442,64 @@ const OBJECT_KIND_COLOR = (() => {
   for (const t of Object.values(TIERS)) for (const k of t.subtypes) m[k] = t.color;
   return m;
 })();
-/** The outlined copies of an object bitmap ({ eat, big }: with / without the light rim) are made once per Image, after it decoded, off
- *  the frame's drawing, one slice of at most OBJECT_CONTRAST_SLICE ms per animation frame (requestAnimationFrame: a timer could land two
- *  slices in one frame; queued by OBJECT_RASTER.load()'s onload, or by the first draw that asks). Until they exist the bitmap is drawn
- *  as it is. They live on the Image (a dropped bitmap set drops them). */
+/** The outlined copies of an object bitmap ({ eat, big }: with / without the light rim) are made once per Image, after it decoded, in
+ *  slices of at most OBJECT_CONTRAST_SLICE ms, T1 kinds first (queued by OBJECT_RASTER.load()'s onload, or by the first draw that asks).
+ *  Where they run (the owner, round 4) is objectContrastPhase()'s: outside a round in the browser's idle time (OBJECT_RASTER.prewarm()
+ *  decodes the next round's set in the menu), in a live Arena round only the rest of a build the round started before (one slice per
+ *  animation frame, the kinds a frame asked for first), never while a round is paused, the tab is hidden or a mission is played.
+ *  Until they exist the bitmap is drawn as it is. They live on the Image (a dropped bitmap set drops them). */
 const OBJECT_CONTRAST_QUEUE = [];
-let objectContrastTimer = 0;
-/** The next slice: on the next animation frame, or after `ms` (the paused wait). One pending at a time. */
-function objectContrastSchedule(ms) {
+const OBJECT_CONTRAST_RANK = Object.keys(OBJECT_RASTER_META);   // T1 .. T6 (TIERS order): the order the queue builds in
+let objectContrastTimer = 0, objectContrastVia = '', objectContrastDeadline = null;
+/** 'idle' = no round on (Miasto, the meta screens, results, a briefing): the browser's idle time; 'frame' = a live Arena round: one
+ *  slice per animation frame (requestAnimationFrame: a timer could land two in one frame); 'wait' = a paused round, a hidden tab or a
+ *  campaign mission in play (it draws vectors): no work, looked at again 4x a second (the pause sheet stays idle, qa/perf1.mjs). */
+function objectContrastPhase() {
+  if (typeof document !== 'undefined' && document.hidden) return 'wait';
+  const g = typeof window !== 'undefined' ? window.game : null;
+  if (!g || !g.running) return 'idle';
+  return g.paused || g.mode === 'campaign' ? 'wait' : 'frame';
+}
+/** The next slice, at the pace of the phase now. One pending at a time. An idle slice that left time in its idle period goes on
+ *  through a message (any input waiting runs first) instead of waiting for the next period. */
+const objectContrastPort = (() => {
+  if (typeof MessageChannel !== 'function') return null;
+  const ch = new MessageChannel();
+  ch.port1.onmessage = () => { objectContrastTimer = 0; objectContrastStep(objectContrastDeadline); };
+  return ch.port2;
+})();
+function objectContrastSchedule(deadline) {
   if (objectContrastTimer) return;
-  objectContrastTimer = !ms && typeof requestAnimationFrame === 'function' ? requestAnimationFrame(objectContrastStep) : setTimeout(objectContrastStep, ms || 16);
+  const ph = objectContrastVia = objectContrastPhase();
+  if (ph === 'idle' && deadline && objectContrastPort && !deadline.didTimeout && deadline.timeRemaining() > OBJECT_CONTRAST_SLICE) {
+    objectContrastDeadline = deadline; objectContrastTimer = 1; objectContrastPort.postMessage(0);
+  } else if (ph === 'wait') objectContrastTimer = setTimeout(() => objectContrastStep(null), 250);
+  else if (ph === 'frame' && typeof requestAnimationFrame === 'function') objectContrastTimer = requestAnimationFrame(() => objectContrastStep(null));
+  else if (typeof requestIdleCallback === 'function') objectContrastTimer = requestIdleCallback(objectContrastStep, { timeout: OBJECT_CONTRAST_IDLE_WAIT });
+  else objectContrastTimer = setTimeout(() => objectContrastStep(null), 16);   // no idle callback (Safari): a slice every ~16 ms
 }
 function objectContrastQueue(img, kind) {
   if (!OBJECT_CONTRAST_ON || img.ggContrast || img.ggContrastQueued || !OBJECT_RASTER_META[kind] || typeof document === 'undefined') return;
   img.ggContrastQueued = true;
   const go = (pic) => {
-    OBJECT_CONTRAST_QUEUE.push([img, kind, null, 0, pic || img]);
+    // in T1 .. T6 order among the jobs not started (the decodes finish in any order)
+    const Q = OBJECT_CONTRAST_QUEUE, r = OBJECT_CONTRAST_RANK.indexOf(kind);
+    let i = Q.length;
+    while (i > 0 && !Q[i - 1][2] && OBJECT_CONTRAST_RANK.indexOf(Q[i - 1][1]) > r) i--;
+    Q.splice(i, 0, [img, kind, null, 0, pic || img]);
     objectContrastSchedule();
   };
   // the picture is decoded off the main thread first, into an ImageBitmap the work below reads (a re-decode of the Image on the
   // first read-back measured 55 ms on one 3 px tower); closed when the copies are made
   if (typeof createImageBitmap === 'function') createImageBitmap(img).then(go, () => go(null)); else go(null);
 }
-function objectContrastStep() {
+function objectContrastStep(deadline) {
   objectContrastTimer = 0;
-  // the pause sheet stays idle (qa/perf1.mjs: CPU < 10 %): while the round is paused the work waits for play, checked 4x a second
-  if (typeof window !== 'undefined' && window.game && window.game.paused) { if (OBJECT_CONTRAST_QUEUE.length) objectContrastSchedule(250); return; }
+  // the game moved on since this slice was asked for (a round began, was paused, ended ...): the slice goes at the pace of now
+  if (objectContrastPhase() !== objectContrastVia || objectContrastVia === 'wait') { if (OBJECT_CONTRAST_QUEUE.length) objectContrastSchedule(); return; }
+  // an idle slice ends with its idle period (at least one step runs); a timed-out one and a frame's take the full slice
+  const idle = deadline && typeof deadline.timeRemaining === 'function' && !deadline.didTimeout;
+  const budget = idle ? Math.min(OBJECT_CONTRAST_SLICE, deadline.timeRemaining()) : OBJECT_CONTRAST_SLICE;
   const job = OBJECT_CONTRAST_QUEUE[0];
   if (job) {
     const [img, kind] = job, t0 = performance.now();
@@ -7465,7 +7514,7 @@ function objectContrastStep() {
       // steps until the slice is used up -- a step is not started when the last one says it would not fit
       try {
         let last = 0;
-        do { const ts = performance.now(); r = job[2].next(); last = performance.now() - ts; } while (!r.done && performance.now() - t0 + last < OBJECT_CONTRAST_SLICE);
+        do { const ts = performance.now(); r = job[2].next(); last = performance.now() - ts; } while (!r.done && performance.now() - t0 + last < budget);
       } catch (e) { r = { done: true, value: { eat: null, big: null } }; }   // a lost image: as it is
       const dt = performance.now() - t0;
       job[3] = (job[3] || 0) + dt;
@@ -7479,7 +7528,7 @@ function objectContrastStep() {
       }
     }
   }
-  if (OBJECT_CONTRAST_QUEUE.length) objectContrastSchedule();
+  if (OBJECT_CONTRAST_QUEUE.length) objectContrastSchedule(idle ? deadline : null);
   else for (const k in OBJECT_CONTRAST_SCRATCH) delete OBJECT_CONTRAST_SCRATCH[k];   // nothing left to outline: the work buffers go
 }
 /** { cv, x, y, k, w } for the mode (cv = the cropped copy, x / y = where its corner goes in the bitmap's pixels, k = its scale -- the
@@ -7512,10 +7561,10 @@ function objectContrastScratch(name, Type, n) {
   return b;
 }
 /** The opaque box of a crop's alpha (`al[(y * cw + x) * st + of]`) in sub-pixel crop coordinates [x0, x1, y0, y1], or null: each side
- *  where the alpha crosses 140 between the last pixel above it and the next one (linear, as a bilinear draw puts that edge) -- how
+ *  where the alpha crosses T (140) between the last pixel above it and the next one (linear, as a bilinear draw puts that edge) -- how
  *  qa/sizecons1.mjs and qa/objscale1.mjs read a picture's extent (alpha > 140). Pixel centres at +0.5. */
-function objectContrastEdges(al, st, of, cw, ch) {
-  const T = 140, cut = (i, j) => { const u = al[i * st + of], w = j < 0 ? 0 : al[j * st + of]; return (u - T) / (u - w); };
+function objectContrastEdges(al, st, of, cw, ch, T = 140) {
+  const cut = (i, j) => { const u = al[i * st + of], w = j < 0 ? 0 : al[j * st + of]; return (u - T) / (u - w); };
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
   for (let y = 0; y < ch; y++) {
     const r = y * cw; let a = -1, b = -1;
@@ -7582,6 +7631,10 @@ function* objectContrastWork(img, kind, pic = img) {
   for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) { const al = ca[y * cw + x] = a[(y + y0) * W + x + x0]; g[y * cw + x] = al >= TH ? 0 : F; }
   yield;
   const art = objectContrastEdges(ca, 1, 0, cw, ch);   // the art's own box, crop pixels
+  // ... and with its soft edge (alpha > 60): on the ground (its shadow and ring under it) the soft glow of a few kinds reads as part of
+  // the object, so a locked copy keeps that longer side, at most 3 % past the opaque one (qa/sizecons1.mjs: against the 140 box alone
+  // wezel's locked copy measured 1.4 % short of its art; the soft box alone made skrzynia's 5 % long)
+  const soft = objectContrastEdges(ca, 1, 0, cw, ch, 60);
   yield;
   let artA = 0; for (let i = 0; i < n; i++) if (ca[i] > 170) artA++;
   yield;
@@ -7601,9 +7654,13 @@ function* objectContrastWork(img, kind, pic = img) {
   const lc = hexToRgb(OBJECT_KIND_COLOR[kind] || '#DCE6F0').map(c => c + (255 - c) * C.lightMix), [ir, ig, ib] = OBJECT_CONTRAST_INK;
   const out = {};
   const Pof = (side, area) => Math.sqrt(side / 2 * Math.sqrt(area / Math.PI));   // perceived size (qa/objscale1.mjs P)
-  const artP = art && artA ? Pof(Math.max(art[1] - art[0], art[3] - art[2]), artA) : 0;
+  const artL = art ? Math.max(art[1] - art[0], art[3] - art[2]) : 0, artP = art && artA ? Pof(artL, artA) : 0;
+  const softL = soft ? Math.min(artL * 1.03, Math.max(soft[1] - soft[0], soft[3] - soft[2], artL)) : artL;
   for (const mode of ['eat', 'big']) {
     const aD = C.edgeDarkAlpha, aL = C.edgeLightAlpha * (mode === 'eat' ? 1 : C.bigLight);
+    // the measure k keeps (the owner, round 4): an edible copy keeps the art's perceived size P; a locked one (too big) its longer
+    // side L -- an object the vortex cannot eat never looks shorter than its art (qa/sizecons1.mjs SC-GEOM-locked-outlined)
+    const byL = mode === 'big';
     // the copy is drawn k smaller (below), so its bands are made 1 / k wider: on screen they keep the `mocno` widths. k is first
     // estimated from the distance field (the outlined area and box for bands widened by f, one pass each), then measured on the copy
     // itself. A small bitmap (T1, the 2 px set) whose k would fall under OBJECT_CONTRAST_KMIN gets less widening (k = KMIN, its bands
@@ -7616,7 +7673,8 @@ function* objectContrastWork(img, kind, pic = img) {
         if (sq <= ra) cnt++;
         if (sq <= rb) { if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y; }
       }
-      return Math.min(1, artP / Pof(Math.max(bx1 - bx0 + 1, by1 - by0 + 1), cnt));
+      const side = Math.max(bx1 - bx0 + 1, by1 - by0 + 1);
+      return Math.min(1, byL ? softL / side : artP / Pof(side, cnt));
     };
     let f = 1;
     if (artP) {
@@ -7655,12 +7713,14 @@ function* objectContrastWork(img, kind, pic = img) {
     yield;
     c.drawImage(pic, -x0, -y0);              // the bitmap over its outline, pixel for pixel
     // the contour counts in the size (the owner, round 3): the outlined picture is drawn scaled by k round its box's centre, k = the
-    // art's perceived size over the outlined one's -- P = sqrt(half the longer side x the area-equivalent radius), the measure the size
-    // contract reads (qa/objscale1.mjs) --, its centre on the art's: it takes on screen what the art alone took, the art inside is k smaller
+    // art's measure over the outlined one's -- edible: P = sqrt(half the longer side x the area-equivalent radius), the measure the size
+    // contract reads (qa/objscale1.mjs); locked: the longer side L (round 4) --, its centre on the art's: it takes on screen what the art
+    // alone took, the art inside is k smaller
     let k = 1, dx = x0, dy = y0;
     if (artP) {
       const ox0 = Math.min(art[0], ob ? ob[0] : 1e9), ox1 = Math.max(art[1], ob ? ob[1] : -1e9), oy0 = Math.min(art[2], ob ? ob[2] : 1e9), oy1 = Math.max(art[3], ob ? ob[3] : -1e9);
-      k = Math.min(1, artP / Pof(Math.max(ox1 - ox0, oy1 - oy0), outA));
+      const side = Math.max(ox1 - ox0, oy1 - oy0);
+      k = Math.min(1, byL ? softL / side : artP / Pof(side, outA));
       dx = x0 + (art[0] + art[1]) / 2 - k * (ox0 + ox1) / 2; dy = y0 + (art[2] + art[3]) / 2 - k * (oy0 + oy1) / 2;
     }
     out[mode] = { cv, x: dx, y: dy, k, w: W };
@@ -14452,6 +14512,13 @@ class Game {
     }
   }
 
+  /** GG-OBJ-CONTRAST-01 (round 4): a screen outside a round asks, in the browser's idle time, for the object bitmaps the next Arena
+   *  round starts with (OBJECT_RASTER.prewarm(): its starting zoom x DPR, see startRound()); their outlines follow in idle time. */
+  prewarmObjects() {
+    const go = () => { if (!this.running) OBJECT_RASTER.prewarm(CONFIG.juice.zoom.max * this.viewScale * this.dpr); };
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(go, { timeout: 1000 }); else setTimeout(go, 200);
+  }
+
   applyGfx(level) {
     this.gfxLevel = level;
     document.body.dataset.gfx = level; // CSS-only effects (the in-round vignette) key off it
@@ -17793,7 +17860,7 @@ class Game {
       document.getElementById(s).classList.toggle('hidden', s !== id);
     });
     document.getElementById('hud').classList.toggle('hidden', true);
-    if (!this.running) this.setBoardLive(false);
+    if (!this.running) { this.setBoardLive(false); this.prewarmObjects(); }
     document.getElementById('pauseSheet').classList.add('hidden');
     document.getElementById('leaveConfirm').classList.add('hidden');
     document.getElementById('resetProfileConfirm').classList.add('hidden');

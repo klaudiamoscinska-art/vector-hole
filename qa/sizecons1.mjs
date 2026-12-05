@@ -335,7 +335,10 @@ export async function run({ base, only, seeds, reps, profiles, tag }) {
               const Lk = geomTable({ BEFORE: all.BEFORE, FINAL: ML }).filter(r => r.variant === 'FINAL');
               const Ed = geomTable({ BEFORE: all.BEFORE, FINAL: ME }).filter(r => r.variant === 'FINAL');
               results.data.geomOutlined = { locked: Lk, edible: Ed };
-              check('SC-GEOM-locked-outlined: FINAL default look (contour), all 19 kinds: a locked object is never shorter than the vortex disc', Lk.length === 19 && Lk.every(r => r.L_over_body_lockEnd >= 1.0 && r.looksEatableShare === 0), Lk.map(r => [r.kind, r.L_over_body_lockEnd, r.looksEatableShare]));
+              // round 4 (the owner): the locked copy keeps the art's longer side -- no kind measures shorter against the disc than its
+              // art alone (SC-GEOM-locked above: >= 1.0 but the known samochod 0.991), nor looks eatable more often
+              const art = (r) => Fn.find(f => f.kind === r.kind);
+              check('SC-GEOM-locked-outlined: FINAL default look (contour), all 19 kinds: a locked object is never shorter than its art against the vortex disc (L/disc >= the art L/disc, eatable look share <= the art share)', Lk.length === 19 && Lk.every(r => r.L_over_body_lockEnd >= art(r).L_over_body_lockEnd && r.looksEatableShare <= art(r).looksEatableShare), Lk.map(r => [r.kind, r.L_over_body_lockEnd, art(r).L_over_body_lockEnd, r.looksEatableShare]));
               check('SC-GEOM-unlock-outlined: FINAL default look (contour + light rim), all 19 kinds: at unlock the object fits inside the disc (L <= 0.96 disc)', Ed.length === 19 && Ed.every(r => r.L_over_body_unlock <= 0.96), Ed.map(r => [r.kind, r.L_over_body_unlock]));
               const rg = (rows, key) => Math.min(...rows.map(r => r[key])).toFixed(3) + '-' + Math.max(...rows.map(r => r[key])).toFixed(3);
               const lr = (rows) => { const q = rows.map(r => r.L / Fn.find(f => f.kind === r.kind).L); return 'x' + Math.min(...q).toFixed(3) + '-x' + Math.max(...q).toFixed(3); };
