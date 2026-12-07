@@ -252,15 +252,13 @@ ma od v22 — kolejne rundy i próby misji startują od razu).
   za duży — sam ciemny kontur. Rant zastępuje pulsujący pierścień „mogę zjeść” na obiektach-bitmapach (jeden znak, nie dwa);
   pierścień zostaje na wyglądzie wektorowym (gfx 0, bitmapa jeszcze niezdekodowana). Plakietka blokady bez zmian. Na małych oknach
   (zestaw bitmap 2 px) kontur ma co najmniej 4 px bitmapy (2 jednostki świata), rant 3 px (1,5 jednostki); w oknie CrazyGames
-  800×450 to ok. 1 px ekranu, więc zysk jest tam mały (kontrast krawędzi jadalnych 45 → 51, na komputerze 33 → 183). **Kontury liczą się w menu**
-  (decyzja właścicielki, runda 4): poza rundą (Miasto, ekrany meta, wyniki, odprawa) gra dekoduje z wyprzedzeniem bitmapy, od których
-  zacznie się następna runda Areny (T1 najpierw), i liczy kontury w wolnych chwilach przeglądarki (kawałki ≤ 4 ms; gdy menu nie ma
-  wolnych chwil — jeden kawałek co ok. 50 ms). Na telefonie testowym bez spowolnienia wszystkie 21 rodzajów są gotowe ok. 0,7 s po
-  wejściu do menu i runda nie liczy już nic; przy procesorze ×4 z Miastem LVL6 menu nie ma wolnego czasu i przez 5 s powstaje
-  6–8 rodzajów (T1–T2), przez 45 s 20 z 21. W rundzie Areny kolejka stoi, jeśli wszystko gotowe; runda rozpoczęta przed końcem
-  (pierwsze uruchomienie, szybkie wejście, zmiana zestawu 3 px → 2 px, gdy kamera się oddala) dokańcza kontury jak wcześniej — jeden
-  kawałek na klatkę, rodzaje z kadru najpierw — a do tego czasu obiekt rysuje się bez konturu. Pauza, ukryta karta i misja Kampanii
-  nie liczą nic. **Kontur jest wliczony w rozmiar** (decyzja właścicielki, runda 3; miary z rundy 4): obiekt jadalny (kontur + rant)
+  800×450 to ok. 1 px ekranu, więc zysk jest tam mały (kontrast krawędzi jadalnych 45 → 51, na komputerze 33 → 183). **Kontury są gotowe w plikach gry**
+  (decyzja właścicielki A, runda 5, 2026-12-07): obie kopie każdej bitmapy — „jadalna” (kontur + rant) i „za duża” (sam kontur) —
+  powstają raz przy budowie (`tools/build-object-contrast.mjs`, ten sam algorytm co w rundzie 4) i leżą w `objects-contrast-2.js` /
+  `-3.js`; przeglądarka tylko je dekoduje, jak wcześniej same bitmapy (na żądanie w pierwszej rundzie Areny, T1–T6 co kilkadziesiąt ms),
+  i nie liczy nic — ani w menu, ani w rundzie, ani przy zmianie zestawu 3 px → 2 px. Menu nie ładuje żadnej bitmapy (jak w bazie).
+  Wygląd i rozmiar bez zmian względem rundy 4 (T1 zapisane bezstratnie, reszta WebP 0,92 — kontur nie rozmywa się). Do czasu
+  zdekodowania obiekt rysuje się wektorowo, jak w bazie. **Kontur jest wliczony w rozmiar** (decyzja właścicielki, runda 3; miary z rundy 4): obiekt jadalny (kontur + rant)
   ma postrzegany rozmiar P (miara SCALE-FIX) równy grafice bez obrysu (±2%, T1 też); obiekt za duży (sam kontur) ma dłuższy bok L
   równy grafice razem z jej miękką krawędzią (do 3% dłuższy niż sam nieprzezroczysty obrys), więc nigdy nie wygląda na krótszy od
   grafiki ani na mniejszy od wiru (L/dysk 1,01–1,11, sama grafika 0,99–1,08). Grafika w środku jest odpowiednio mniejsza (zestaw 3 px:
@@ -270,7 +268,8 @@ ma od v22 — kolejne rundy i próby misji startują od razu).
   zmalałaby poniżej ×0,7 — tam kontur jest węższy albo bez poszerzenia. Przy odblokowaniu obiekt z obrysem ma 0,80–0,92 dysku wiru
   (sama grafika 0,86–0,94). Cienkie obiekty (latarnia, węzeł, ławka) są przez kontur grubsze, więc jadalne mają dłuższy bok do ~13%
   krótszy niż sama grafika.
-  Hitbox, promienie, zasięg i jedzenie bez zmian. Siły w jednej stałej `OBJECT_CONTRAST`, bez przełącznika dla gracza.
+  Hitbox, promienie, zasięg i jedzenie bez zmian. Siły podłogi w stałej `OBJECT_CONTRAST` (`game.js`), szerokości konturu i rantu w `EDGE` narzędzia
+  `tools/build-object-contrast.mjs` (zmiana = przebudowa kopii); bez przełącznika dla gracza.
   Kampania, menu, gfx 0 (obiekty wektorowe) bez zmian.
 - **Skok wzrostu i rozmiary obiektów Areny (GG-SIZE-CONSISTENCY-01, wariant B; Arena i Wyzwanie dnia):** jadalność T2–T6 to
   próg tieru, a wewnątrz tieru wir rósł ×1,31–1,67 — przez 13–84% tieru wyglądał na większy od obiektów, których jeszcze nie
