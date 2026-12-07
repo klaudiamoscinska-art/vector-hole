@@ -83,11 +83,13 @@ export async function measurePage(page, radii, edible) {
     // ---- objects
     for (const k of Object.keys(KIND_TIER)) m.__qaRaster.get(k, KR[k] || T[kindTier[k]].minR);
     await new Promise(r => setTimeout(r, 1500));
-    if (edible !== undefined) for (let i = 0; i < 300; i++) {   // the outlined copies: made in slices, in idle time outside a round
-      if (Object.keys(KIND_TIER).every(k => { const b = m.__qaRaster.get(k, KR[k] || T[kindTier[k]].minR); return b && b.img.ggContrast; })) break;
+    // the outlined copies (GG-OBJ-CONTRAST-01 round 5: ready-made pictures, objects-contrast-*.js): ready = both copies decoded
+    const both = (k) => { const r = KR[k] || T[kindTier[k]].minR, a = m.__qaRaster.get(k, r, true), b = m.__qaRaster.get(k, r, false); return !!(a && b && a.c && b.c); };
+    if (edible !== undefined) for (let i = 0; i < 300; i++) {
+      if (Object.keys(KIND_TIER).every(both)) break;
       await new Promise(r => setTimeout(r, 50));
     }
-    if (edible !== undefined) out.outlinedAll = Object.keys(KIND_TIER).every(k => { const b = m.__qaRaster.get(k, KR[k] || T[kindTier[k]].minR); return b && b.img.ggContrast; });
+    if (edible !== undefined) out.outlinedAll = Object.keys(KIND_TIER).every(both);
     for (const k of Object.keys(KIND_TIER)) {
       const tier = T[kindTier[k]], r = KR[k] || tier.minR, H = Math.ceil(r * 2.2), W = H * 2 * S;
       const cv = document.createElement('canvas'); cv.width = cv.height = W;

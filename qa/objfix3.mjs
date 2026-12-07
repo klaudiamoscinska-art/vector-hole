@@ -391,7 +391,9 @@ const RING = async () => {
     for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const si = ((py - half + y) * c.width + (px - half + x)) * 4, di = (y * S + x) * 4; for (let k = 0; k < 4; k++) patch.data[di + k] = floor.data[si + k]; }
     const bmp = m.__qaRaster.get(o.subtype, r);
     const amp = m.__qaT1Amp || 0.03;   // the breathe of a T1 in that build (base: every object's 3 %)
-    const maskAt = (sc) => { const mk = document.createElement('canvas'); mk.width = mk.height = S; const mc = mk.getContext('2d'); mc.setTransform(D * sc, 0, 0, D * sc, half, half); mc.drawImage(bmp.img, -bmp.half, -bmp.half, bmp.half * 2, bmp.half * 2); return mc.getImageData(0, 0, S, S).data; };
+    // GG-OBJ-CONTRAST-01 (round 5): with the outlines on the picture is an outlined copy (bmp.c: its corner and scale, as drawObjectBitmap()
+    // draws it) -- the mask is that copy, so the ring is counted outside the object's contour, not just outside the bare art
+    const maskAt = (sc) => { const mk = document.createElement('canvas'); mk.width = mk.height = S; const mc = mk.getContext('2d'); mc.setTransform(D * sc, 0, 0, D * sc, half, half); const cc = bmp.c; if (cc) { const s = bmp.half * 2 / cc.w, sk = s * cc.k; mc.drawImage(bmp.img, -bmp.half + cc.x * s, -bmp.half + cc.y * s, bmp.img.naturalWidth * sk, bmp.img.naturalHeight * sk); } else mc.drawImage(bmp.img, -bmp.half, -bmp.half, bmp.half * 2, bmp.half * 2); return mc.getImageData(0, 0, S, S).data; };
     let fl = 0; for (let i = 0; i < S * S * 4; i += 4) fl += lum(patch.data, i);
     const res = { floorL: +(fl / (S * S)).toFixed(3) };
     for (const [name, t, seed, sc] of [['trough', T, -2.2 * T, 1 - amp], ['peak', -T, 2.2 * T, 1 + amp]]) {
@@ -528,7 +530,9 @@ export async function t1Checks(expUrl, expBaseUrl, pack, baseRoot) {
 
   // fallback: every object bitmap undecodable -> T1 drawn with raster on == its vector look == the base's
   const r2 = Object.values(urls(ROOT, 2)), r3 = Object.values(urls(ROOT, 3)), rb2 = Object.values(urls(baseRoot, 2)), rb3 = Object.values(urls(baseRoot, 3));
-  const tails = [...r2, ...r3, ...rb2, ...rb3].map(u => u.slice(-60));
+  // GG-OBJ-CONTRAST-01 (round 5): the candidate draws its outlined copies (objects-contrast-*.js), so they are made undecodable too
+  const copies = (root) => [2, 3].flatMap(q => { const f = path.join(root, `objects-contrast-${q}.js`); return fs.existsSync(f) ? [...fs.readFileSync(f, 'utf8').matchAll(/src: '(data:image\/webp;base64,[^']+)'/g)].map(x => x[1]) : []; });
+  const tails = [...r2, ...r3, ...rb2, ...rb3, ...copies(ROOT), ...copies(baseRoot)].map(u => u.slice(-60));
   const BREAK = `(() => { const T = new Set(${JSON.stringify(tails)}); const d = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src'); Object.defineProperty(HTMLImageElement.prototype, 'src', { set(v) { v = String(v); d.set.call(this, T.has(v.slice(-60)) ? 'data:image/webp;base64,AAAA' : v); }, get() { return d.get.call(this); } }); })();`;
   const FB = async () => {
     const m = await import(document.querySelector('script[type="module"][src]').src);

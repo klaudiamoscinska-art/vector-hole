@@ -1,7 +1,7 @@
 // GG-OBJ-CONTRAST-01 evidence + checks: real Arena frames from the game's own renderer, BASE checkout vs the candidate (the owner's
 // `mocno` set), the same staged scene in both.
 //   node qa/objcontrast1.mjs --root=BASE_DIR [--shots=phone-small,phone-big,pc-small,cg-small] [--sectors=p,d,o,k,g,R] [--tag=-x]
-//                            [--nosheets] [--nomem] [--nopopin] [--nooff] [--proc (process memory: only with no other browser running)]
+//                            [--nosheets] [--nomem] [--nopopin] [--nooff] [--nobuild] [--proc (process memory: only with no other browser running)]
 // Scene (staged by QA, described here because it is not a natural round): an Arena round on seed 2024 (the same layout everywhere),
 // the camera on the sector's centroid block; one object of each of the 21 kinds is MOVED by QA into rows T1..T6 from the view's
 // top-left (as many rows as fit above the vortex), the other objects stay where the round put them; the player's vortex sits at the
@@ -15,10 +15,13 @@
 //   still repaints: CityFloor chunk paints over 60 still frames after 40 warm-up frames (must be 0);
 //   render ms: mean Game.render() wall time over 30 frames (machine-dependent, informative only: perf1 --bench is the measure).
 // Checks: OFF = the candidate with ?objContrast=off (loopback QA switch) draws every staged PC frame pixel-identical to the base (nothing
-// else changed); MEM = copies vs the bitmaps they replace at 2 px / 3 px with the release on (default) and off (?objContrast=keep), plus the
-// renderer processes' private memory (Windows, informative); MEM runs on Miasto, so the copies are made in idle time (round 4); POP = a
-// real round with the real clock, started as soon as the menu is up (the worst case since round 4: what the menu did not outline yet is
-// made in the round's frames): time until the kinds in the first frame and until all 21 kinds are outlined, the longest slice (<= 8 ms).
+// else changed); BUILD (round 5: the outlined copies are ready-made, objects-contrast-2.js / -3.js from tools/build-object-contrast.mjs) =
+// both modules hold the 21 kinds of objects-raster-*.js with both copies, were built from the bitmap modules in the repo now (the sha256
+// in their header), and every entry's w = 2 x half x q, half = the game's own (OBJECT_RASTER_META), 0.5 <= k <= 1 (the byte-for-byte
+// rebuild is the tool's own --check); MEM = the decoded copies vs the bitmaps the base decodes, at 2 px / 3 px, in a round: no bitmap
+// itself is decoded, net memory below 0, plus the renderer processes' private memory (Windows, informative); POP = a real phone round with
+// the real clock, started as soon as the menu is up, base and candidate: time until the kinds in the first frame and all 21 kinds can be
+// drawn as bitmaps / outlined copies (decode only since round 5: nothing is computed in the browser).
 // Output: qa/out/20261204-obiekty-kontrast<tag>/zrzuty-final/<base|kandydat>/<frame>-<size>-<sector>.png, final-<strefa>.png (< 5 MB),
 // metrics.json, summary.txt
 import fs from 'node:fs';
@@ -45,8 +48,8 @@ export function exportedRoot(root, name) {
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
   for (const f of fs.readdirSync(root)) if (/\.(js|html|css)$/.test(f) && f !== 'game.js') fs.copyFileSync(path.join(root, f), path.join(dir, f));
-  const src = fs.readFileSync(path.join(root, 'game.js'), 'utf8'), has = src.includes('const OBJECT_CONTRAST_STATS'), hasMode = src.includes('const OBJECT_CONTRAST_MODE');
-  fs.writeFileSync(path.join(dir, 'game.js'), src + `\nexport { OBJECT_RASTER as __qaRaster, OBJECT_RASTER_META as __qaMeta${has ? ', OBJECT_CONTRAST_STATS as __qaStats' : ''}${hasMode ? ', OBJECT_CONTRAST_MODE as __qaMode' : ''} };\n`);
+  const src = fs.readFileSync(path.join(root, 'game.js'), 'utf8');
+  fs.writeFileSync(path.join(dir, 'game.js'), src + `\nexport { OBJECT_RASTER as __qaRaster, OBJECT_RASTER_META as __qaMeta };\n`);
   return dir;
 }
 
@@ -173,39 +176,60 @@ async function measure(page) {
   });
 }
 
-/** The game's outline queue at 2 px and 3 px (real clock): bytes of the copies, of the bitmaps they replace, how many were released,
- *  total work, the most one bitmap took and the longest single slice (= the longest the main thread is held). */
+/** The pictures a round decodes at 2 px and 3 px (real clock): the candidate's outlined copies (both per kind) against the bitmaps the base
+ *  decodes (each its whole sprite canvas, RGBA); how many plain bitmaps the candidate decoded (0 with the outlines on), whether every
+ *  copy's half size is the game's own. */
 async function memory(page) {
   return page.evaluate(async (ORDER) => {
     const m = await import(document.querySelector('script[type="module"][src]').src);
-    if (!m.__qaStats) return null;
-    const out = { mode: m.__qaMode };
-    const frozen = performance.now; performance.now = window.__realNow || frozen;   // the slices read the real clock
+    const R = m.__qaRaster, out = {};
+    const frozen = performance.now; performance.now = window.__realNow || frozen;
     try {
       for (const q of [2, 3]) {
-        Object.assign(m.__qaStats, { builds: 0, ms: 0, maxMs: 0, maxSlice: 0, bytes: 0, released: 0 });
-        m.__qaRaster.setMax(0); m.__qaRaster.setMax(q); if (q === 3) m.__qaRaster.fit(9);
+        R.setMax(0); R.setMax(q); if (q === 3) R.fit(9);
         const t0 = performance.now(), sizes = {};
         for (const k of ORDER) { const w = 2 * m.__qaMeta[k].half * q; sizes[k] = w * w * 4; }   // the sprite canvas of each bitmap (decoded RGBA)
-        for (const k of ORDER) m.__qaRaster.get(k, m.__qaMeta[k].r);
+        for (const k of ORDER) R.get(k, m.__qaMeta[k].r);
         let done = false;
         while (!done && performance.now() - t0 < 20000) {
-          await new Promise(r => setTimeout(r, 50));
-          done = ORDER.every(k => { const im = m.__qaRaster.imgs[q][k]; return im && m.__qaRaster.ready(im) && im.ggContrast; });
+          await new Promise(r => setTimeout(r, 25));
+          done = ORDER.every(k => R.imgs[q][k] && R.ready(R.imgs[q][k]));
         }
-        let bytes = 0, held = 0;
+        let bytes = 0, plain = 0, copies = 0, halfOk = true;
         for (const k of ORDER) {
-          const im = m.__qaRaster.imgs[q][k];
-          if (!im) continue;
-          if (!im.ggReleased) held += sizes[k] || 0;
-          for (const mode of ['eat', 'big']) { const c = im.ggContrast && im.ggContrast[mode]; if (c) bytes += c.cv.width * c.cv.height * 4; }
+          const e = R.imgs[q][k];
+          if (!e) continue;
+          if (e instanceof Image) { plain++; bytes += e.naturalWidth * e.naturalHeight * 4; continue; }
+          for (const mode of ['eat', 'big']) { const im = e[mode]; if (im && im.naturalWidth) { copies++; bytes += im.naturalWidth * im.naturalHeight * 4; } }
+          for (const ed of [true, false]) { const b = R.get(k, m.__qaMeta[k].r, ed); if (!b || !b.c || b.half !== m.__qaMeta[k].half || b.c.w !== 2 * m.__qaMeta[k].half * q) halfOk = false; }
         }
-        const S = m.__qaStats, srcMB = Object.values(sizes).reduce((a, b) => a + b, 0) / 1048576;
-        out['q' + q] = { allOutlined: done, wallMs: Math.round(performance.now() - t0), bitmapsMB: +srcMB.toFixed(2), copiesMB: +(bytes / 1048576).toFixed(2), bitmapsHeldMB: +(held / 1048576).toFixed(2), released: S.released, netMB: +((bytes + held) / 1048576 - srcMB).toFixed(2), workMsTotal: +S.ms.toFixed(1), workMsMaxBitmap: +S.maxMs.toFixed(1), longestSliceMs: +S.maxSlice.toFixed(1) };
+        const srcMB = Object.values(sizes).reduce((a, b) => a + b, 0) / 1048576;
+        out['q' + q] = { allReady: done, wallMs: Math.round(performance.now() - t0), bitmapsMB: +srcMB.toFixed(2), decodedMB: +(bytes / 1048576).toFixed(2), copies, plainBitmaps: plain, netMB: +(bytes / 1048576 - srcMB).toFixed(2), halfOk };
       }
     } finally { performance.now = frozen; }
     return out;
   }, ORDER);
+}
+
+/** BUILD: the ready-made copies match the bitmap modules in the repo now (see the header). */
+export async function buildCheck(root = ROOT) {
+  const { pathToFileURL } = await import('node:url');
+  const crypto = await import('node:crypto');
+  const out = {};
+  for (const q of [2, 3]) {
+    const cf = path.join(root, `objects-contrast-${q}.js`), rf = path.join(root, `objects-raster-${q}.js`);
+    if (!fs.existsSync(cf)) { out['q' + q] = { missing: true }; continue; }
+    const head = fs.readFileSync(cf, 'utf8').slice(0, 2000), sha = crypto.createHash('sha256').update(fs.readFileSync(rf)).digest('hex');
+    const C = (await import(pathToFileURL(cf).href))[`OBJECT_CONTRAST_${q}PX`], Rm = (await import(pathToFileURL(rf).href))[`OBJECT_RASTER_${q}PX`];
+    const kinds = Object.keys(Rm), bad = [];
+    for (const k of kinds) {
+      const e = C[k];
+      if (!e || e.w !== 2 * e.half * q || !['eat', 'big'].every(md => e[md] && /^data:image\/webp;base64,/.test(e[md].src) && e[md].k >= 0.5 && e[md].k <= 1 && Number.isFinite(e[md].x) && Number.isFinite(e[md].y))) bad.push(k);
+    }
+    const ks = kinds.map(k => C[k] ? [+C[k].eat.k.toFixed(3), +C[k].big.k.toFixed(3)] : null);
+    out['q' + q] = { kinds: kinds.length, sameKinds: Object.keys(C).length === kinds.length && kinds.every(k => C[k]), builtFromRepoBitmaps: head.includes(`sha256 ${sha}`), bad, moduleBytes: fs.statSync(cf).size, kEatMin: Math.min(...ks.filter(Boolean).map(x => x[0])), kEatMax: Math.max(...ks.filter(Boolean).map(x => x[0])), kBigMin: Math.min(...ks.filter(Boolean).map(x => x[1])), kBigMax: Math.max(...ks.filter(Boolean).map(x => x[1])) };
+  }
+  return out;
 }
 
 /** Private bytes of every headless Chromium process now (Windows; one browser at a time). Informative only. */
@@ -216,7 +240,8 @@ function procMB() {
   } catch (e) { return null; }
 }
 
-/** A phone round at 3 px with the real clock and the game's own loop: when are the kinds of the first frame and all 21 kinds outlined. */
+/** A phone round at 3 px with the real clock and the game's own loop, as soon as the menu is up: when can the kinds of the first frame and
+ *  all 21 kinds be drawn as their picture (base: the bitmap decoded; candidate: both outlined copies decoded). */
 export async function popin(url) {
   const g = await session(url, 'phone', '');
   try {
@@ -228,16 +253,16 @@ export async function popin(url) {
       const t0 = performance.now();
       gm.startRound({ seed: 2024 });
       const firstKinds = new Set(), res = { firstKinds: 0, firstMs: null, allMs: null };
-      for (let i = 0; i < 400; i++) {
+      for (let i = 0; i < 800; i++) {
         await new Promise(r => setTimeout(r, 25));
         const q = m.__qaRaster.q;
         if (!q) continue;
         if (!firstKinds.size) for (const o of gm.objects) if (m.__qaMeta[o.subtype] && gm.isInView(o.x, o.y, o.radius * 2)) firstKinds.add(o.subtype);
-        const outlined = (k) => { const im = m.__qaRaster.imgs[q][k]; return !!(im && im.ggContrast); };
-        if (res.firstMs == null && firstKinds.size && [...firstKinds].every(outlined)) res.firstMs = Math.round(performance.now() - t0);
-        if (ORDER.every(outlined)) { res.allMs = Math.round(performance.now() - t0); break; }
+        const ready = (k) => { const e = m.__qaRaster.imgs[q][k]; return !!(e && m.__qaRaster.ready(e)); };
+        if (res.firstMs == null && firstKinds.size && [...firstKinds].every(ready)) res.firstMs = Math.round(performance.now() - t0);
+        if (ORDER.every(ready)) { res.allMs = Math.round(performance.now() - t0); break; }
       }
-      res.firstKinds = firstKinds.size; res.q = m.__qaRaster.q; res.longestSliceMs = +m.__qaStats.maxSlice.toFixed(1);
+      res.firstKinds = firstKinds.size; res.q = m.__qaRaster.q;
       return res;
     }, ORDER);
   } finally { await g.browser.close(); }
@@ -319,19 +344,20 @@ async function shoot(url, name, query, shots, sectors, metrics) {
   console.log(`  ${name}: done (${metrics.errors[name].length} errors)`);
 }
 
-export async function run({ base, shots = SHOT_SET, sectors = Object.keys(SECTORS), doSheets = true, doMem = true, doPop = true, doOff = true } = {}) {
+export async function run({ base, shots = SHOT_SET, sectors = Object.keys(SECTORS), doSheets = true, doMem = true, doPop = true, doOff = true, doBuild = true } = {}) {
   if (!base) throw new Error('--root=BASE_DIR is required (the base checkout)');
   fs.mkdirSync(SHOTS, { recursive: true });
   const baseRoot = exportedRoot(path.resolve(base), 'base'), candRoot = exportedRoot(ROOT, 'candidate');
   const bs = await serve({ root: baseRoot }), cs = await serve({ root: candRoot });
-  const metrics = { scenes: {}, memory: {}, proc: {}, popin: null, sheets: null, errors: {} };
+  const metrics = { scenes: {}, memory: {}, proc: {}, popin: null, popinBase: null, build: null, sheets: null, errors: {} };
+  if (doBuild) metrics.build = await buildCheck();
   const results = [];
   try {
     await shoot(bs.url, 'base', '', shots, sectors, metrics);
     await shoot(cs.url, 'kandydat', '', shots, sectors, metrics);
     if (doOff) await shoot(cs.url, 'off', '?objContrast=off', ['pc-small'], sectors, metrics);
     if (doMem) {
-      for (const [name, url, q] of [['base', bs.url, ''], ['kandydat', cs.url, ''], ['keep', cs.url, '?objContrast=keep']]) {
+      for (const [name, url, q] of [['base', bs.url, ''], ['kandydat', cs.url, '']]) {
         const g = await session(url, 'phone', q);
         try {
           await stage(g.page, 'g', 1); await paintAfterDecode(g.page, 2500);
@@ -342,7 +368,7 @@ export async function run({ base, shots = SHOT_SET, sectors = Object.keys(SECTOR
         } finally { await g.browser.close(); }
       }
     }
-    if (doPop) metrics.popin = await popin(cs.url);
+    if (doPop) { metrics.popinBase = await popin(bs.url); metrics.popin = await popin(cs.url); }
   } finally { bs.server.close(); cs.server.close(); }
   if (doSheets) metrics.sheets = await sheets(shots, sectors);
   fs.writeFileSync(path.join(DIR, 'metrics.json'), JSON.stringify(metrics, null, 1));
@@ -352,7 +378,7 @@ export async function run({ base, shots = SHOT_SET, sectors = Object.keys(SECTOR
     const sc = sectors.map(s => metrics.scenes[`${n}|${fr}|${size}|${s}`]).filter(Boolean);
     rowsOut.push(`${n.padEnd(9)} ${fr.padEnd(5)} ${size.padEnd(5)} edge jadalne ${String(medOf(sc.map(x => x.edgeEdible))).padStart(5)}  edge za duże ${String(medOf(sc.map(x => x.edgeLocked))).padStart(5)}  luma podłogi ${String(medOf(sc.map(x => x.floorLuma))).padStart(5)}  chroma ${String(medOf(sc.map(x => x.floorChroma))).padStart(5)}  przemalowania ${sc.reduce((a, x) => a + x.stillRepaints, 0)}  render ${String(medOf(sc.map(x => x.renderMs))).padStart(5)} ms`);
   }
-  const extra = '\n\nmemory: ' + JSON.stringify(metrics.memory, null, 1) + '\nproc private MB (phone, Galeria, 3 px): ' + JSON.stringify(metrics.proc) + '\npop-in: ' + JSON.stringify(metrics.popin) + '\nsheets: ' + JSON.stringify(metrics.sheets) + '\n';
+  const extra = '\n\nmemory: ' + JSON.stringify(metrics.memory, null, 1) + '\nproc private MB (phone, Galeria, 3 px): ' + JSON.stringify(metrics.proc) + '\nbuild: ' + JSON.stringify(metrics.build) + '\npop-in base: ' + JSON.stringify(metrics.popinBase) + '\npop-in: ' + JSON.stringify(metrics.popin) + '\nsheets: ' + JSON.stringify(metrics.sheets) + '\n';
   fs.writeFileSync(path.join(DIR, 'summary.txt'), rowsOut.join('\n') + extra);
   console.log(rowsOut.join('\n') + extra);
   const all = Object.entries(metrics.scenes);
@@ -367,13 +393,17 @@ export async function run({ base, shots = SHOT_SET, sectors = Object.keys(SECTOR
     results.push(report('objcontrast1 OFF: with ?objContrast=off the candidate draws every staged PC frame pixel-identical to the base (nothing but the contrast changed)', offs.length > 0 && !bad.length, bad.map(([k]) => k).join('; ') || `${offs.length} frames equal`));
   } else results.push(report('objcontrast1 OFF', true, 'NOT RUN: --nooff'));
   if (doMem) {
-    const k = metrics.memory.kandydat || {}, ok = ['q2', 'q3'].every(q => k[q] && k[q].allOutlined && k[q].released === 21 && k[q].netMB < 0 && k[q].longestSliceMs <= 8);
-    results.push(report('objcontrast1 MEM: all 21 outlined at 2 px and 3 px, every bitmap released, net memory (copies - bitmaps) below 0, no slice of work over 8 ms', ok, JSON.stringify({ q2: k.q2, q3: k.q3 })));
+    const k = metrics.memory.kandydat || {}, ok = ['q2', 'q3'].every(q => k[q] && k[q].allReady && k[q].copies === 42 && k[q].plainBitmaps === 0 && k[q].netMB < 0 && k[q].halfOk);
+    results.push(report('objcontrast1 MEM: all 21 kinds ready at 2 px and 3 px as their 42 outlined copies, no bitmap itself decoded, every copy at the game\'s half size, net memory (decoded copies - the base\'s bitmaps) below 0', ok, JSON.stringify({ q2: k.q2, q3: k.q3 })));
   } else results.push(report('objcontrast1 MEM', true, 'NOT RUN: --nomem'));
   if (doPop) {
-    const p = metrics.popin || {};
-    results.push(report('objcontrast1 POP: a real phone round outlines the kinds of its first frame and then all 21, no slice over 8 ms', p.firstMs != null && p.allMs != null && p.longestSliceMs <= 8, JSON.stringify(p)));
+    const p = metrics.popin || {}, pb = metrics.popinBase || {};
+    results.push(report('objcontrast1 POP: a real phone round started from the menu can draw the kinds of its first frame and then all 21 as outlined copies (base: bitmaps, reported)', p.firstMs != null && p.allMs != null, `candidate ${JSON.stringify(p)} · base ${JSON.stringify(pb)}`));
   } else results.push(report('objcontrast1 POP', true, 'NOT RUN: --nopopin'));
+  if (doBuild) {
+    const b = metrics.build || {}, ok = ['q2', 'q3'].every(q => b[q] && b[q].kinds === 21 && b[q].sameKinds && b[q].builtFromRepoBitmaps && !b[q].bad.length);
+    results.push(report('objcontrast1 BUILD: objects-contrast-2.js / -3.js hold both copies of the 21 kinds, built from the objects-raster-*.js in the repo now, w = 2 x half x q, 0.5 <= k <= 1', ok, JSON.stringify(b)));
+  } else results.push(report('objcontrast1 BUILD', true, 'NOT RUN: --nobuild'));
   if (metrics.sheets) {
     const sh = Object.entries(metrics.sheets);
     results.push(report('objcontrast1 SHEETS: every final-<strefa>.png under 5 MB (5,000,000 bytes)', sh.length > 0 && sh.every(([, s]) => s.under5MB), sh.map(([k, s]) => `${k} ${s.bytes} B`).join('; ')));
@@ -383,6 +413,6 @@ export async function run({ base, shots = SHOT_SET, sectors = Object.keys(SECTOR
 
 if (isMain(import.meta.url)) {
   const list = (k, d) => { const v = opt(k, null); return v ? v.split(',') : d; };
-  run({ base: opt('root', null), shots: list('shots', undefined), sectors: list('sectors', undefined), doSheets: !flag('nosheets'), doMem: !flag('nomem'), doPop: !flag('nopopin'), doOff: !flag('nooff') })
+  run({ base: opt('root', null), shots: list('shots', undefined), sectors: list('sectors', undefined), doSheets: !flag('nosheets'), doMem: !flag('nomem'), doPop: !flag('nopopin'), doOff: !flag('nooff'), doBuild: !flag('nobuild') })
     .then((r) => process.exit(r.every(x => x.ok) ? 0 : 1), (e) => { console.error(e); process.exit(1); });
 }

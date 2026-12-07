@@ -10,9 +10,9 @@ import { exportedRoot, session } from './objraster2-shots.mjs';
 const BASES = /K\.base\(([^)]*)\)/;
 export async function run() {
   const srv = await serve({ root: exportedRoot(ROOT, 'scale') });
-  // GG-OBJ-CONTRAST-01: ?objContrast=keep (loopback QA switch) keeps the original bitmaps after their outlined copies are built --
-  // the default look releases them, and this measures the art itself
-  const g = await session(srv.url + '?objContrast=keep', 'pc');
+  // GG-OBJ-CONTRAST-01: ?objContrast=off (loopback QA switch: the base look) -- the default look decodes only the outlined copies
+  // (objects-contrast-*.js, round 5), never the bitmaps themselves, and this measures the art itself
+  const g = await session(srv.url + '?objContrast=off', 'pc');
   const res = await g.page.evaluate(async () => {
     const m = await import(document.querySelector('script[type="module"][src]').src);
     const col = { 1: '#50F0FA', 2: '#FF54AD', 3: '#EFCB63', 4: '#9875FF', 5: '#CBD5E1', 6: '#46D99A' };

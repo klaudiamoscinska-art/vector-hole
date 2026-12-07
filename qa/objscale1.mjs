@@ -141,12 +141,14 @@ async function drawn(page, edible) {   // edible (GG-OBJ-CONTRAST-01, the candid
     g.applyGfx(2); m.__qaRaster.setMax(3); m.__qaRaster.switchTo(3);
     for (const k of kinds) m.__qaRaster.get(k, T[kindTier[k]].minR);
     await new Promise(r => setTimeout(r, 2500));
-    if (edible !== undefined) for (let i = 0; i < 300 && !kinds.every(k => { const b = m.__qaRaster.get(k, T[kindTier[k]].minR); return b && b.img.ggContrast; }); i++) await new Promise(r => setTimeout(r, 50));
+    // GG-OBJ-CONTRAST-01 (round 5): the outlined copies are ready-made pictures (objects-contrast-*.js): ready = both copies decoded
+    const both = (k) => { const r = T[kindTier[k]].minR, a = m.__qaRaster.get(k, r, true), b = m.__qaRaster.get(k, r, false); return a && b && a.c && b.c ? [a.c, b.c] : null; };
+    if (edible !== undefined) for (let i = 0; i < 300 && !kinds.every(both); i++) await new Promise(r => setTimeout(r, 50));
     const ro = edible === undefined ? { raster: true } : { raster: true, edible };
     for (const k of kinds) { out.gfx2[k] = one(k, ro); out.campaign[k] = one(k, {}); }
     out.bitmapReady = kinds.every(k => !!m.__qaRaster.get(k, T[kindTier[k]].minR));
-    if (edible !== undefined) out.outlinedAll = kinds.every(k => { const b = m.__qaRaster.get(k, T[kindTier[k]].minR); return !!(b && b.img.ggContrast); });
-    if (edible !== undefined) { out.k = {}; for (const k of kinds) { const b = m.__qaRaster.get(k, T[kindTier[k]].minR), st = b && b.img.ggContrast; if (st && st.eat && st.big) out.k[k] = [st.eat.k, st.big.k]; } }
+    if (edible !== undefined) out.outlinedAll = kinds.every(k => !!both(k));
+    if (edible !== undefined) { out.k = {}; for (const k of kinds) { const st = both(k); if (st) out.k[k] = [st[0].k, st[1].k]; } }
     g.applyGfx(0);
     for (const k of kinds) out.gfx0[k] = one(k, ro);
     g.applyGfx(2);
