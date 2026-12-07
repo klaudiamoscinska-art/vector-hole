@@ -7323,8 +7323,8 @@ const OBJECT_RASTER_META = (() => {
 const OBJECT_RASTER = {
   max: 0,         // the best size this quality level allows: 0 = off (gfx 0), 2 (gfx 1), 3 (gfx 2)
   q: 0,           // the size in use now (px per world unit): 0 / 2 / 3
-  // kind -> Image (?objContrast=off: the bitmap) or { eat, big } (its two outlined copies, GG-OBJ-CONTRAST-01, each { img, failed }:
-  // img = the decoded copy once ready) -- a failed one stays in the list with .failed so it is not retried
+  // kind -> Image (?objContrast=off: the bitmap) or { eat, big } (its two outlined copies, GG-OBJ-CONTRAST-01) -- a failed Image stays
+  // in the list with .failed so it is not retried
   imgs: { 2: {}, 3: {} },
   warming: false,
   /** The picture for this kind and radius, or null (draw the vector look): { img, half } -- the bitmap -- or, with the outlines on,
@@ -7350,37 +7350,21 @@ const OBJECT_RASTER = {
       return o && OBJECT_RASTER.ready(o) ? { img: o, half: meta.half * pr } : null;
     }
     const mode = edible ? 'eat' : 'big';
-    let pic = im[mode].img, c = OBJECT_CONTRAST_COPY[q][kind][mode];
-    if (!pic) {
+    let pic = im[mode], c = OBJECT_CONTRAST_COPY[q][kind][mode];
+    if (!OBJECT_RASTER.ready(pic)) {
       const o = this.imgs[q === 3 ? 2 : 3][kind];
-      if (!o || !o[mode].img) return null;
-      pic = o[mode].img; c = OBJECT_CONTRAST_COPY[q === 3 ? 2 : 3][kind][mode];
+      if (!o || !OBJECT_RASTER.ready(o[mode])) return null;
+      pic = o[mode]; c = OBJECT_CONTRAST_COPY[q === 3 ? 2 : 3][kind][mode];
     }
     return { img: pic, half: meta.half * pr, c };
   },
-  /** An Image decoded, or (with the outlines on) a kind's both copies decoded / one copy decoded. */
-  ready(im) {
-    if (im instanceof Image) return im.complete && im.naturalWidth > 0 && !im.failed;
-    return !!im && (im.eat ? this.ready(im.eat) && this.ready(im.big) : !!im.img);
-  },
+  /** An Image decoded, or (with the outlines on) a kind's both copies decoded. */
+  ready(im) { return im instanceof Image ? im.complete && im.naturalWidth > 0 && !im.failed : !!im && this.ready(im.eat) && this.ready(im.big); },
   load(q, kind) {
     if (!OBJECT_CONTRAST_ON) return this.imgs[q][kind] = this.image(OBJECT_RASTER_SRC[q][kind]);
     // GG-OBJ-CONTRAST-01: the two outlined copies, built ahead by tools/build-object-contrast.mjs -- the bitmap itself is not decoded
     const c = OBJECT_CONTRAST_SRC[q][kind];
-    return this.imgs[q][kind] = { eat: this.copy(c.eat.src), big: this.copy(c.big.src) };
-  },
-  /** One outlined copy: decoded as an Image, then kept as an ImageBitmap (the Image is let go). Chromium draws an Image minified under
-   *  1/2 (a PC screen: the 2 px set at zoom ~0.9) from its mipmaps, softer than the canvases round 4 drew; an ImageBitmap is drawn like
-   *  a canvas, so the look is round 4's (measured in round 5). No createImageBitmap (or it fails): the Image itself. */
-  copy(src) {
-    const pic = { img: null, failed: false }, im = new Image();
-    im.onerror = () => { pic.failed = true; };
-    im.onload = () => {
-      const keep = (b) => { pic.img = b; this.settle(); };
-      if (typeof createImageBitmap === 'function') createImageBitmap(im).then(keep, () => keep(im)); else keep(im);
-    };
-    im.src = src;
-    return pic;
+    return this.imgs[q][kind] = { eat: this.image(c.eat.src), big: this.image(c.big.src) };
   },
   image(src) {
     const im = new Image();
@@ -7394,7 +7378,7 @@ const OBJECT_RASTER = {
   setMax(m) {
     if (m === this.max) return;
     this.max = m;
-    if (!m) { this.q = 0; this.warming = false; this.drop(2); this.drop(3); this.imgs = { 2: {}, 3: {} }; return; }
+    if (!m) { this.q = 0; this.warming = false; this.imgs = { 2: {}, 3: {} }; return; }
     this.switchTo(m === 3 && this.q === 3 ? 3 : 2);
   },
   /** Once a frame (Game.render): the pixel density of the screen (zoom x DPR, device px per world unit). 3 px per unit only pays
@@ -7416,11 +7400,7 @@ const OBJECT_RASTER = {
   /** The size in use is whole (every kind decoded): the other size's images are dropped, only one set is held. */
   settle() {
     const q = this.q;
-    if (q && Object.keys(OBJECT_RASTER_META).every((k) => this.imgs[q][k] && this.ready(this.imgs[q][k]))) { this.drop(q === 3 ? 2 : 3); this.imgs[q === 3 ? 2 : 3] = {}; }
-  },
-  /** A set let go: its outlined copies' ImageBitmaps give their pixels back now (closed; a copy still decoding keeps its own). */
-  drop(q) {
-    for (const e of Object.values(this.imgs[q])) if (e && e.eat) for (const p of [e.eat, e.big]) if (p.img && typeof p.img.close === 'function') { p.img.close(); p.img = null; }
+    if (q && Object.keys(OBJECT_RASTER_META).every((k) => this.imgs[q][k] && this.ready(this.imgs[q][k]))) this.imgs[q === 3 ? 2 : 3] = {};
   }
 };
 
@@ -7463,8 +7443,7 @@ function drawObjectBitmap(ctx, bmp) {
   const c = bmp.c;
   if (!c) { ctx.drawImage(bmp.img, -bmp.half, -bmp.half, bmp.half * 2, bmp.half * 2); return; }
   const s = bmp.half * 2 / c.w, sk = s * c.k;
-  const w = bmp.img.naturalWidth || bmp.img.width, h = bmp.img.naturalHeight || bmp.img.height;   // an Image or an ImageBitmap
-  ctx.drawImage(bmp.img, -bmp.half + c.x * s, -bmp.half + c.y * s, w * sk, h * sk);
+  ctx.drawImage(bmp.img, -bmp.half + c.x * s, -bmp.half + c.y * s, bmp.img.naturalWidth * sk, bmp.img.naturalHeight * sk);
 }
 
 /** GG-OBJECTS-RASTER-02 VISUAL-FIX-01: what ties a bitmap object to the ground and names its class -- the equivalent of the vector
