@@ -393,7 +393,7 @@ const RING = async () => {
     const amp = m.__qaT1Amp || 0.03;   // the breathe of a T1 in that build (base: every object's 3 %)
     // GG-OBJ-CONTRAST-01 (round 5): with the outlines on the picture is an outlined copy (bmp.c: its corner and scale, as drawObjectBitmap()
     // draws it) -- the mask is that copy, so the ring is counted outside the object's contour, not just outside the bare art
-    const maskAt = (sc) => { const mk = document.createElement('canvas'); mk.width = mk.height = S; const mc = mk.getContext('2d'); mc.setTransform(D * sc, 0, 0, D * sc, half, half); const cc = bmp.c; if (cc) { const s = bmp.half * 2 / cc.w, sk = s * cc.k; mc.drawImage(bmp.img, -bmp.half + cc.x * s, -bmp.half + cc.y * s, bmp.img.naturalWidth * sk, bmp.img.naturalHeight * sk); } else mc.drawImage(bmp.img, -bmp.half, -bmp.half, bmp.half * 2, bmp.half * 2); return mc.getImageData(0, 0, S, S).data; };
+    const maskAt = (sc) => { const mk = document.createElement('canvas'); mk.width = mk.height = S; const mc = mk.getContext('2d'); mc.setTransform(D * sc, 0, 0, D * sc, half, half); const cc = bmp.c; if (cc) { const s = bmp.half * 2 / cc.w, sk = s * cc.k; mc.drawImage(bmp.img, -bmp.half + cc.x * s, -bmp.half + cc.y * s, (bmp.img.naturalWidth || bmp.img.width) * sk, (bmp.img.naturalHeight || bmp.img.height) * sk); } else mc.drawImage(bmp.img, -bmp.half, -bmp.half, bmp.half * 2, bmp.half * 2); return mc.getImageData(0, 0, S, S).data; };
     let fl = 0; for (let i = 0; i < S * S * 4; i += 4) fl += lum(patch.data, i);
     const res = { floorL: +(fl / (S * S)).toFixed(3) };
     for (const [name, t, seed, sc] of [['trough', T, -2.2 * T, 1 - amp], ['peak', -T, 2.2 * T, 1 + amp]]) {

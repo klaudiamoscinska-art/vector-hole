@@ -200,7 +200,7 @@ async function memory(page) {
           const e = R.imgs[q][k];
           if (!e) continue;
           if (e instanceof Image) { plain++; bytes += e.naturalWidth * e.naturalHeight * 4; continue; }
-          for (const mode of ['eat', 'big']) { const im = e[mode]; if (im && im.naturalWidth) { copies++; bytes += im.naturalWidth * im.naturalHeight * 4; } }
+          for (const mode of ['eat', 'big']) { const im = e[mode] && e[mode].img; if (im) { copies++; const w = im.naturalWidth || im.width, h = im.naturalHeight || im.height; bytes += w * h * 4; } }
           for (const ed of [true, false]) { const b = R.get(k, m.__qaMeta[k].r, ed); if (!b || !b.c || b.half !== m.__qaMeta[k].half || b.c.w !== 2 * m.__qaMeta[k].half * q) halfOk = false; }
         }
         const srcMB = Object.values(sizes).reduce((a, b) => a + b, 0) / 1048576;
