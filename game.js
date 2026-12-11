@@ -7340,7 +7340,7 @@ const OBJECT_RASTER = {
    *  ready before they scroll in. While the size just switched to is not decoded yet, the other size's picture of the kind is used; an
    *  edible kind whose eat copy is still decoding keeps its big copy for those frames, never the reverse: a locked kind whose big copy
    *  is not decoded yet draws the vector look (null) -- a locked object never gets the light rim. During SZAŁ the warm-up also decodes
-   *  the big copy of the kinds SZAŁ unlocked (round 8), so they have it when SZAŁ ends. */
+   *  the big copy of the kinds SZAŁ unlocked (round 8), so they have it when SZAŁ ends -- only if the warm-up runs while SZAŁ lasts (e.g. after a set change); otherwise such an object may draw the vector look for the few frames its big copy decodes (never with the light rim). */
   get(kind, r, edible) {
     const q = this.q, meta = OBJECT_RASTER_META[kind];
     // GG-SIZE-CONSISTENCY-01: an Arena object at its ARENA_KIND_RADIUS draws its own (unchanged) bitmap scaled to that radius
@@ -12373,7 +12373,7 @@ const CITY_ART = (() => {
         });
       }
     }
-    // The lot lies a step below the sidewalk. GG-OBJ-CONTRAST-01 round 6: only on a vector lot (Campaign, the fallback, gfx 0) -- a
+    // The lot lies a step below the sidewalk. GG-OBJ-CONTRAST-01 round 6: only on a vector lot (Campaign, the fallback before the texture decodes, the welcome scene); a painted round-floor tile has none, gfx 0 included (it draws the 512 texture) -- a
     // painted lot texture carries its own edge, and this dark L band (top and left) read as a stray shadow over it.
     if (!painted || LOT_STEP_ON_PAINTED || !(OBJECT_CONTRAST_ON && contrast)) {
       c.strokeStyle = 'rgba(0, 0, 0, 0.36)'; c.lineWidth = 12;
