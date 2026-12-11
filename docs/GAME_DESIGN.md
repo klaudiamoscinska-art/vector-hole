@@ -257,7 +257,10 @@ ma od v22 — kolejne rundy i próby misji startują od razu).
   powstają raz przy budowie (`tools/build-object-contrast.mjs`, ten sam algorytm co w rundzie 4) i leżą w `objects-contrast-2.js` /
   `-3.js`; przeglądarka tylko je dekoduje, jak wcześniej same bitmapy (na żądanie w pierwszej rundzie Areny, T1–T6 co kilkadziesiąt ms),
   i nie liczy nic — ani w menu, ani w rundzie, ani przy zmianie zestawu 3 px → 2 px. Menu nie ładuje żadnej bitmapy (jak w bazie).
-  Wygląd i rozmiar bez zmian względem rundy 4 (T1 zapisane bezstratnie, reszta WebP 0,92 — kontur nie rozmywa się). Do czasu
+  Wygląd i rozmiar bez zmian względem rundy 4 (T1 zapisane bezstratnie, reszta WebP 0,85 od rundy 6 — kontur nie rozmywa się). Dekodowana jest tylko kopia, którą
+  obiekt właśnie pokazuje (jadalna albo za duża); druga dopiero, gdy jest potrzebna (np. przy odblokowaniu — do tego czasu, przez kilka
+  klatek, obiekt zostaje przy kopii „za duża”). Malowane działki Areny nie mają już ciemnego pasa „stopnia” u góry i z lewej (zostaje na
+  działkach wektorowych: Kampania, gfx 0). Do czasu
   zdekodowania obiekt rysuje się wektorowo, jak w bazie. **Kontur jest wliczony w rozmiar** (decyzja właścicielki, runda 3; miary z rundy 4): obiekt jadalny (kontur + rant)
   ma postrzegany rozmiar P (miara SCALE-FIX) równy grafice bez obrysu (±2%, T1 też); obiekt za duży (sam kontur) ma dłuższy bok L
   równy grafice razem z jej miękką krawędzią (do 3% dłuższy niż sam nieprzezroczysty obrys), więc nigdy nie wygląda na krótszy od
