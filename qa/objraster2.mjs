@@ -7,9 +7,10 @@
 //         draw count, for 3 seeds + Daily; every one of the 240 campaign missions' entities
 //  - OR-3 fallback = the base: broken images, gfx 0, and the first paint before any decode draw pixel-identical frames to the base
 //  - OR-4 selective cache: a decode replaces no sprite-cache entry and no floor chunk; quality 0 drops both bitmap sets; a switch keeps one set
-//  - OR-5 only the Arena's WorldObject asks for a bitmap: Campaign missions and the menu load none and draw frames identical to the base
+//  - OR-5 (GG-ROAD-CAMPAIGN-RASTER-01: Campaign draws the 21 kinds' bitmaps now -- qa/roadcamp1.mjs) Campaign missions ask for bitmaps
+//    and draw frames that differ from the base; the menu loads none
 //    (GG-OBJ-CONTRAST-01 round 5: the menu decodes nothing ahead again -- the outlined copies are ready-made -- so the base contract holds)
-//  - OR-6 the raster flag appears exactly where the Arena draws a WorldObject (static check of game.js)
+//  - OR-6 the raster flag appears exactly where a WorldObject (raster: true) or a CampaignEntity (raster: <entity>.usesRaster) is drawn (static check of game.js)
 // Usage: node qa/objraster2.mjs --base=../vh-objr-base [--pack=DIR]
 import fs from 'node:fs';
 import path from 'node:path';
@@ -158,7 +159,8 @@ export async function run(url, baseUrl, pack) {
   // because the toned lots differ from the base on purpose in every Arena frame; with it off, any other change to the object drawing
   // (fallback, gfx 0, the first paint) still shows. The contrast itself is checked by qa/objcontrast1.mjs (OFF / frames).
   // Round 6: a painted lot lost its step shadow (independent of the contrast), so &lotStep=on (loopback QA switch) draws it back here.
-  const OFF = url + '?objContrast=off&lotStep=on';
+  // GG-ROAD-CAMPAIGN-RASTER-01: &road=base (loopback QA switch) draws the old road (the even road differs from the base on purpose).
+  const OFF = url + '?objContrast=off&lotStep=on&road=base';
   const brokenAfter = await frames(OFF, { init: LAYOUT_OFF + BREAK }), brokenBase = await frames(baseUrl, { init: LAYOUT_OFF + BREAK });
   const g0Base = await frames(baseUrl, { gfx: 0, wait: 300, init: LAYOUT_OFF }), g0After = await frames(OFF, { gfx: 0, wait: 300, init: LAYOUT_OFF });
   const imBase = await frames(baseUrl, { immediate: true, init: LAYOUT_OFF }), imAfter = await frames(OFF, { immediate: true, init: LAYOUT_OFF });
@@ -249,7 +251,8 @@ export async function run(url, baseUrl, pack) {
   await g.browser.close();
   const cA = await camp(exp.url), cB = await camp(expBase.url);
   const sameC = [0, 11, 23, 55].every(k => cA[k] === cB[k] && cA[k]);
-  results.push(report('OR-5 Campaign (missions 1, 12, 24, 56: frames) draws no bitmap, requests none, and is pixel-identical to the base', sameC && cA.requested === 0, `${JSON.stringify(cA)} vs ${JSON.stringify(cB)}`));
+  const diffC = [0, 11, 23, 55].filter(k => cA[k] && cA[k] !== cB[k]).length;
+  results.push(report('OR-5 Campaign (missions 1, 12, 24, 56: frames) asks for bitmaps (GG-ROAD-CAMPAIGN-RASTER-01) and its frames differ from the base', cA.requested > 0 && diffC === 4 && !sameC, `${JSON.stringify(cA)} vs ${JSON.stringify(cB)}`));
 
   // OR-7 (VISUAL-FIX-01): the ground base under a bitmap: contact shadow + class light + thin tier ring, from stamps
   const g7 = await session(exp.url, 'pc');
@@ -306,7 +309,10 @@ export async function run(url, baseUrl, pack) {
   const where = hits.map(([n]) => `${n}:${ctxOf(n)}`);
   const classOfLine = (n) => { for (let i = n - 1; i >= 0; i--) { const m = /^class (\w+)/.exec(src[i]); if (m) return m[1]; } return '?'; };
   const nonWorld = hits.filter(([n]) => !(classOfLine(n) === 'WorldObject' || (classOfLine(n) === 'Game' && /instanceof WorldObject/.test(src.slice(Math.max(0, n - 3), n).join('\n')))));
-  results.push(report('OR-6 the raster flag is passed exactly 3 times -- WorldObject.draw (2) and the swallow body of a WorldObject -- nowhere in Campaign / menu code', hits.length === 3 && nonWorld.length === 0, where.join(' ')));
+  // GG-ROAD-CAMPAIGN-RASTER-01: a CampaignEntity passes raster: this.usesRaster (draw: 2) / o.usesRaster (its swallow body) -- nowhere else
+  const campHits = src.map((l, i) => [i + 1, l]).filter(([, l]) => /raster:\s*(?!true)\S/.test(l));
+  const campBad = campHits.filter(([n, l]) => !((classOfLine(n) === 'CampaignEntity' && /raster: this\.usesRaster/.test(l)) || (classOfLine(n) === 'Game' && /raster: o\.usesRaster/.test(l))));
+  results.push(report('OR-6 the raster flag is passed exactly 3 times for a WorldObject (WorldObject.draw (2), its swallow body) and 3 times for a CampaignEntity (draw (2), its swallow body: usesRaster) -- nowhere in menu code', hits.length === 3 && nonWorld.length === 0 && campHits.length === 3 && campBad.length === 0, where.join(' ') + ' | campaign ' + campHits.map(([n]) => n).join(' ')));
   return results;
 }
 

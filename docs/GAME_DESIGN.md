@@ -242,6 +242,17 @@ ma od v22 — kolejne rundy i próby misji startują od razu).
   Zasięg jedzenia (poza fragmentem T1 gracza — patrz V2g niżej), progi, hitboxy, wygląd T1, Złoty Rdzeń, Kampania, menu bez zmian. Reguła spawnu „obraz nie na obrazie” liczy obraz
   w nowej skali (RNG, liczba i rodzaje obiektów, promienie bez zmian). Wariant A (obraz = 0,88 wiru przy progu, ×1,21–2,0)
   odrzucony: obrazy daleko poza hitboxem i +38% czasu klatki w gęstej scenie telefonu.
+- **Równa jezdnia i Dzielnice w wyglądzie Areny (GG-ROAD-CAMPAIGN-RASTER-01, tylko wygląd):** na podłodze rundy (Arena,
+  Wyzwanie dnia, misje Dzielnic) jezdnia ma jeden odcień od krawężnika do krawężnika — bez ciemnych 9-pikselowych poboczy i bez cienia
+  kwartału padającego na jezdnię (przy malowanych działkach składały się w czarne prostokąty pod płytą każdego skrzyżowania i ciemny pas
+  na wschód i południe od kwartału); pasy, przejścia, płyty skrzyżowań z mosiężnym pierścieniem, krawężnik i jego ścianka zostają.
+  Scena powitalna i menu bez zmian (stara jezdnia). Misje wszystkich 12 dzielnic mają malowane działki podłogi swojej dzielnicy
+  (Rozdział II — podłogi Rozdziału I: Tunele Metra → Rdzeń, Nocny Bazar → Plac, Fabryka Pikseli → Port, Zatoka Hologramów → Galeria,
+  Wiszące Ogrody → Park, Chmura Danych → Dachy); działka wybiera teksturę z numeru kwartału (bez losowania, sąsiedzi obok siebie różni),
+  do czasu dekodowania rysuje się wektorowo. Obiekty 20 z 21 rodzajów z bitmapami (T1–T6) rysują się w misjach bitmapą z konturem jak
+  w Arenie (jasny rant, gdy wir może je zjeść teraz) i w tej samej wielkości co dotychczasowy wektor (postrzegany rozmiar ±1%);
+  bossowie, landmarki misji, obiekty specjalne misji (Mostek, Zasilacz, Lustro, konwój, złoty bajt, znaki misji) zostają wektorowe.
+  Przygaszenie malowanych działek jak w Arenie. Promienie, hitboxy, zasady jedzenia, układ misji i RNG bez zmian.
 - **Kontrast obiektów Areny (GG-OBJ-CONTRAST-01, tylko wygląd; Arena i Wyzwanie dnia):** malowane działki były jasne i w tych
   samych neonach co obiekty (różowa skrzynia znikała na różowej działce). Wybrany zestaw: **mocno** (decyzja właścicielki
   2026-12-04, po porównaniu z „delikatnie” i „średnio”). (T) Każda malowana działka Areny (Plac, Dachy, Port, Park, Galeria, Rdzeń)
@@ -263,7 +274,7 @@ ma od v22 — kolejne rundy i próby misji startują od razu).
   zdekoduje, rysuje się wektorowo; gdy rozgrzewka trwa w czasie SZAŁU (np. po zmianie zestawu), gra z góry dekoduje kopie „za duża” obiektów odblokowanych SZAŁEM, więc po jego końcu
   od razu wracają do samego konturu; w innym razie mogą przez chwilę dekodowania rysować się wektorowo (nigdy z jasnym rantem). Przygaszenie działek i brak pasa „stopnia” dotyczą tylko podłogi rundy (Arena, Wyzwanie dnia);
   scena powitalna i menu wyglądają jak w bazie. Malowane działki Areny nie mają już ciemnego pasa „stopnia” u góry i z lewej (zostaje na
-  działkach wektorowych: Kampania, zapas przed dekodowaniem, scena powitalna; gfx 0 w Arenie i Wyzwaniu dnia rysuje teksturę 512, więc ma przygaszone tło bez pasa „stopnia”, jak wyższa jakość). Do czasu
+  działkach wektorowych: zapas przed dekodowaniem, scena powitalna; gfx 0 w Arenie i Wyzwaniu dnia rysuje teksturę 512, więc ma przygaszone tło bez pasa „stopnia”, jak wyższa jakość). Do czasu
   zdekodowania obiekt rysuje się wektorowo, jak w bazie. **Kontur jest wliczony w rozmiar** (decyzja właścicielki, runda 3; miary z rundy 4): obiekt jadalny (kontur + rant)
   ma postrzegany rozmiar P (miara SCALE-FIX) równy grafice bez obrysu (±2%, T1 też); obiekt za duży (sam kontur) ma dłuższy bok L
   równy grafice razem z jej miękką krawędzią (do 3% dłuższy niż sam nieprzezroczysty obrys), więc nigdy nie wygląda na krótszy od

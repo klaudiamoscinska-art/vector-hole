@@ -15,7 +15,7 @@
 //   still repaints: CityFloor chunk paints over 60 still frames after 40 warm-up frames (must be 0);
 //   render ms: mean Game.render() wall time over 30 frames (machine-dependent, informative only: perf1 --bench is the measure).
 // Checks: OFF = the candidate with ?objContrast=off&lotStep=on (loopback QA switches) draws every staged PC frame pixel-identical to the
-// base (nothing else changed); STEP (round 7) = with ?objContrast=off alone those frames are pixel-identical to the base too -- the painted
+// base (nothing else changed; since GG-ROAD-CAMPAIGN-RASTER-01 also &road=base: the old road); STEP (round 7) = with ?objContrast=off alone those frames are pixel-identical to the base too -- the painted
 // lots' step shadow goes only with the contrast on, so `&lotStep=on` is redundant in OFF (kept as a belt-and-braces switch);
 // FLOOR (round 8) = in every candidate scene the round's lot luma AND chroma are below the base's (the toning is really on in a round);
 // WELCOME (rounds 7-8) = the welcome scene's floor (SCREEN_FLOOR) hashes equal to the base by default, and the same scene with the
@@ -402,8 +402,9 @@ export async function run({ base, shots = SHOT_SET, sectors = Object.keys(SECTOR
     await shoot(cs.url, 'kandydat', '', shots, sectors, metrics);
     metrics.welcome = { base: await welcomeFloorHash(bs.url), cand: await welcomeFloorHash(cs.url), candContrast: await welcomeFloorHash(cs.url, true) };   // rounds 7-8
     if (doOff) {
-      await shoot(cs.url, 'off', '?objContrast=off&lotStep=on', ['pc-small'], sectors, metrics);
-      await shoot(cs.url, 'bezcienia', '?objContrast=off', ['pc-small'], sectors, metrics);   // round 6: the painted lots' step shadow gone
+      // GG-ROAD-CAMPAIGN-RASTER-01: &road=base (loopback QA switch) draws the old road, so OFF / STEP still compare the contrast alone
+      await shoot(cs.url, 'off', '?objContrast=off&lotStep=on&road=base', ['pc-small'], sectors, metrics);
+      await shoot(cs.url, 'bezcienia', '?objContrast=off&road=base', ['pc-small'], sectors, metrics);   // round 6: the painted lots' step shadow gone
     }
     if (doMem) {
       for (const [name, url, q] of [['base', bs.url, ''], ['kandydat', cs.url, '']]) {
