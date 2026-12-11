@@ -7330,12 +7330,17 @@ const OBJECT_RASTER = {
   // GG-OBJ-CONTRAST-01 round 6: the player's eat tier (Game.holeCanEat(): size tier + SZAŁ), set by Game.render() before the objects are
   // drawn -- the warm-up decodes, for each kind, the copy that tier draws (eat or big); -1 = not known yet (big)
   eatTier: -1,
+  // round 8: SZAŁ is on (set with eatTier) -- the warm-up then also decodes the 'big' copy of the kinds SZAŁ unlocked (eatTier equal to
+  // the meta's), so when SZAŁ ends they switch to their rim-less copy at once, not to a light-rimmed 'eat'
+  frenzy: false,
   /** The picture for this kind and radius, or null (draw the vector look): { img, half } -- the bitmap -- or, with the outlines on,
    *  { img, half, c } -- the copy for `edible` (eat: true, big: false / not given) and where it goes (c, see drawObjectBitmap()).
    *  The first request decodes the kind -- only the copy asked for (round 6: the other one waits until it is drawn, e.g. at an unlock);
    *  the first one of a size also queues the other kinds a few ms apart (each with the copy the player's eat tier draws) so they are
    *  ready before they scroll in. While the size just switched to is not decoded yet, the other size's picture of the kind is used; an
-   *  edible kind whose eat copy is still decoding keeps its big copy for those frames (never the reverse: no light rim on a locked one). */
+   *  edible kind whose eat copy is still decoding keeps its big copy for those frames, never the reverse: a locked kind whose big copy
+   *  is not decoded yet draws the vector look (null) -- a locked object never gets the light rim. During SZAŁ the warm-up also decodes
+   *  the big copy of the kinds SZAŁ unlocked (round 8), so they have it when SZAŁ ends. */
   get(kind, r, edible) {
     const q = this.q, meta = OBJECT_RASTER_META[kind];
     // GG-SIZE-CONSISTENCY-01: an Arena object at its ARENA_KIND_RADIUS draws its own (unchanged) bitmap scaled to that radius
@@ -7347,7 +7352,12 @@ const OBJECT_RASTER = {
       im = this.load(q, kind, mode);
       if (!this.warming) {
         this.warming = true;
-        Object.keys(OBJECT_RASTER_META).forEach((k, i) => setTimeout(() => { if (this.q === q && !this.imgs[q][k]) this.load(q, k, this.want(k)); }, 40 + i * 25));
+        Object.keys(OBJECT_RASTER_META).forEach((k, i) => setTimeout(() => {
+          if (this.q !== q) return;
+          if (!this.imgs[q][k]) this.load(q, k, this.want(k));
+          // round 8: SZAŁ on -> the kinds it unlocked also get their big copy (a few decodes, once; nothing per frame)
+          if (OBJECT_CONTRAST_ON && this.frenzy && OBJECT_RASTER_META[k].eatTier === this.eatTier) this.load(q, k, 'big');
+        }, 40 + i * 25));
       }
     }
     if (!OBJECT_CONTRAST_ON) {
@@ -7357,9 +7367,8 @@ const OBJECT_RASTER = {
     }
     const oq = q === 3 ? 2 : 3, o = this.imgs[oq][kind];
     const pick = (e, m, qq) => e && this.ready(e[m]) ? { img: e[m], half: meta.half * pr, c: OBJECT_CONTRAST_COPY[qq][kind][m] } : null;
-    // the copy asked for, else the other one if ready (a locked object whose 'big' is still decoding draws the ready 'eat', not the vector)
-    const alt = edible ? 'big' : 'eat';
-    return pick(im, mode, q) || pick(o, mode, oq) || pick(im, alt, q) || pick(o, alt, oq);
+    // the copy asked for; an edible kind may keep its big copy while eat decodes, a locked one never takes eat (no light rim) -> vector
+    return pick(im, mode, q) || pick(o, mode, oq) || (edible ? pick(im, 'big', q) || pick(o, 'big', oq) : null);
   },
   /** The copy the player's eat tier draws for this kind (warm-up). */
   want(kind) { return this.eatTier >= OBJECT_RASTER_META[kind].eatTier ? 'eat' : 'big'; },
@@ -12228,7 +12237,7 @@ const CITY_ART = (() => {
   };
 
   /* ---- the chunk ---- */
-  function paintChunk(c, i, j, theme, rich) {
+  function paintChunk(c, i, j, theme, rich, contrast = false) {
     const x0 = i * P - B, y0 = j * P - B, size = P + 2 * B;
     const d = cityDistrict(i, j, theme);
     const col = cityTone(DISTRICT_COLORS[d] || '#50F0FA');
@@ -12341,7 +12350,7 @@ const CITY_ART = (() => {
       } else if (pm) c.drawImage(pm, lx, ly, ls, ls);
       else (LOTS[d] || LOTS.plac)[variant](c, lx, ly, ls, K, lotRng);
       painted = !!pm;
-      if (pm && OBJECT_CONTRAST_ON && this.contrast) {
+      if (pm && OBJECT_CONTRAST_ON && contrast) {
         // GG-OBJ-CONTRAST-01 (T): the painted lot steps back from the objects -- partly desaturated (a gray 'saturation' fill keeps
         // each pixel's luminance) and toned toward the night ink, once per chunk paint (the chunk cache keeps it; nothing per frame).
         // The vector fallback is already toned by toned(); sidewalk, curb, roads, lamps and the district sign are outside this.
@@ -12366,7 +12375,7 @@ const CITY_ART = (() => {
     }
     // The lot lies a step below the sidewalk. GG-OBJ-CONTRAST-01 round 6: only on a vector lot (Campaign, the fallback, gfx 0) -- a
     // painted lot texture carries its own edge, and this dark L band (top and left) read as a stray shadow over it.
-    if (!painted || LOT_STEP_ON_PAINTED || !(OBJECT_CONTRAST_ON && this.contrast)) {
+    if (!painted || LOT_STEP_ON_PAINTED || !(OBJECT_CONTRAST_ON && contrast)) {
       c.strokeStyle = 'rgba(0, 0, 0, 0.36)'; c.lineWidth = 12;
       c.translate(3.5, 3.5); lot(); c.stroke();
     }
@@ -12408,9 +12417,11 @@ const CITY_ART = (() => {
 })();
 
 /** Paints the world rect of chunk (i, j) into `c` (already transformed to
- *  world coordinates). */
-function paintCityChunk(c, i, j, theme, rich = true) {
-  CITY_ART.paintChunk(c, i, j, theme, rich);
+ *  world coordinates). `contrast` (GG-OBJ-CONTRAST-01 r8): the round's floor
+ *  -- painted lots dimmed, no step shadow over them; passed explicitly (the
+ *  painter's `this` is CITY_ART, not the CityFloor). */
+function paintCityChunk(c, i, j, theme, rich = true, contrast = false) {
+  CITY_ART.paintChunk(c, i, j, theme, rich, contrast);
 }
 
 class CityFloor {
@@ -12441,7 +12452,7 @@ class CityFloor {
     c.translate(B - i * P, B - j * P);
     const rich = this.rich;
     if (!theme) { PM_LOT_TEX.watch(this); TG_LOT_TEX.watch(this); PS_LOT_TEX.watch(this); PI_LOT_TEX.watch(this); GG_LOT_TEX.watch(this); RM_LOT_TEX.watch(this); }
-    paintCityChunk(c, i, j, theme, rich);
+    paintCityChunk(c, i, j, theme, rich, this.contrast);
     this.renders++;
     const key = `${theme || '*'}|${i}|${j}`;
     if (old) this.pixels -= old.px;
@@ -23255,6 +23266,7 @@ class Game {
     const vis = this.visibleByDrawOrder(this.objects);
     // GG-OBJ-CONTRAST-01 round 6: the eat tier the warm-up decodes copies for (the same sum as holeCanEat())
     OBJECT_RASTER.eatTier = this.player ? getSizeTierIndex(this.player.radius) + (this.frenzyActive ? 1 : 0) : -1;
+    OBJECT_RASTER.frenzy = !!(this.player && this.frenzyActive);
     for (const obj of vis) obj.draw(ctx, this.canEatHighlight(obj), this.holeCanEat(this.player, obj));   // GG-OBJ-CONTRAST-01: the player's eat gate
     vis.length = 0;
     this.drawDangerHalos(ctx);

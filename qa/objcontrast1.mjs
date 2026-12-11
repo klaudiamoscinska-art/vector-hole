@@ -15,9 +15,11 @@
 //   still repaints: CityFloor chunk paints over 60 still frames after 40 warm-up frames (must be 0);
 //   render ms: mean Game.render() wall time over 30 frames (machine-dependent, informative only: perf1 --bench is the measure).
 // Checks: OFF = the candidate with ?objContrast=off&lotStep=on (loopback QA switches) draws every staged PC frame pixel-identical to the
-// base (nothing else changed); STEP (round 6) = with ?objContrast=off alone each of those frames differs from the base -- the painted lots
-// lost their step shadow, the one change made outside the contrast (OFF proves it is the only one) -- and the before/after sheet
-// final-cien.png (one PC frame per zone, base | no shadow, < 5 MB); BUILD (round 5: the outlined copies are ready-made, objects-contrast-2.js / -3.js from tools/build-object-contrast.mjs) =
+// base (nothing else changed); STEP (round 7) = with ?objContrast=off alone those frames are pixel-identical to the base too -- the painted
+// lots' step shadow goes only with the contrast on, so `&lotStep=on` is redundant in OFF (kept as a belt-and-braces switch);
+// FLOOR (round 8) = in every candidate scene the round's lot luma AND chroma are below the base's (the toning is really on in a round);
+// WELCOME (rounds 7-8) = the welcome scene's floor (SCREEN_FLOOR) hashes equal to the base by default, and the same scene with the
+// contrast forced on hashes differently (positive control: painted, decoded lots are in the frame); BUILD (round 5: the outlined copies are ready-made, objects-contrast-2.js / -3.js from tools/build-object-contrast.mjs) =
 // both modules hold the 21 kinds of objects-raster-*.js with both copies, were built from the bitmap modules in the repo now (the sha256
 // in their header), and every entry's w = 2 x half x q, half = the game's own (OBJECT_RASTER_META), 0.5 <= k <= 1 (the byte-for-byte
 // rebuild is the tool's own --check); MEM = the decoded copies vs the bitmaps the base decodes, at 2 px / 3 px, in a round: asking each
@@ -178,17 +180,19 @@ async function measure(page) {
   });
 }
 
-/** The pictures a round decodes at 2 px and 3 px (real clock): the candidate's outlined copies -- first one per kind (the locked `big`
- *  copy only: round 6 decodes only the copy drawn), then both -- against the bitmaps the base decodes (each its whole sprite canvas, RGBA); how many plain bitmaps the candidate decoded (0 with the outlines on), whether every
- *  copy's half size is the game's own. */
-/** Round 7: the welcome scene's floor (SCREEN_FLOOR, the menu / first-run hub) is not a round's floor -- it must stay the base look.
- *  Draws it over an Arena district (painted lots), the chunks repainted until two draws agree, and hashes the pixels. */
-async function welcomeFloorHash(url) {
+/** Rounds 7-8: the welcome scene's floor (SCREEN_FLOOR, the menu / first-run hub) is not a round's floor -- it must stay the base look.
+ *  Draws a 640x400 view of it over an Arena district (world 1600, 1600: painted lots), the chunks repainted every 150 ms until three
+ *  draws in a row agree (the lot textures decoded), and returns the FNV-1a hash of the pixels ('unstable:<hash>' if they never agree).
+ *  `contrast` true = the positive control: the same scene with SCREEN_FLOOR.contrast forced on (the round's toning) -- on the candidate it
+ *  must differ from the base, which proves the frame holds painted, decoded lots (the base has no such flag: there it changes nothing). */
+async function welcomeFloorHash(url, contrast = false) {
   const g = await session(url, 'pc', '');
   try {
-    return await g.page.evaluate(async () => {
+    return await g.page.evaluate(async (contrast) => {
       const m = await import(document.querySelector('script[type="module"][src]').src);
       const F = m.SCREEN_FLOOR, cv = document.createElement('canvas'); cv.width = 640; cv.height = 400;
+      const was = F.contrast;
+      if (contrast) F.contrast = true;
       const c = cv.getContext('2d'), hash = () => { const d = c.getImageData(0, 0, 640, 400).data; let a = 0x811c9dc5; for (let i = 0; i < d.length; i++) a = Math.imul(a ^ d[i], 16777619); return (a >>> 0).toString(16); };
       let prev = '', cur = '', same = 0;
       for (let i = 0; i < 40 && same < 3; i++) {
@@ -197,11 +201,15 @@ async function welcomeFloorHash(url) {
         F.draw(c, { cx: 1600, cy: 1600, hw: 320, hh: 200, zoom: 1, dpr: 1, gfx: 1 }, null);
         cur = hash(); same = cur === prev ? same + 1 : 0; prev = cur;
       }
+      F.contrast = was; F.clearChunks();
       return same >= 3 ? cur : 'unstable:' + cur;
-    });
+    }, contrast);
   } finally { await g.browser.close(); }
 }
 
+/** The pictures a round decodes at 2 px and 3 px (real clock): the candidate's outlined copies -- first one per kind (the locked `big`
+ *  copy only: round 6 decodes only the copy drawn), then both -- against the bitmaps the base decodes (each its whole sprite canvas, RGBA); how many plain bitmaps the candidate decoded (0 with the outlines on), whether every
+ *  copy's half size is the game's own. */
 async function memory(page) {
   return page.evaluate(async (ORDER) => {
     const m = await import(document.querySelector('script[type="module"][src]').src);
@@ -350,47 +358,6 @@ async function sheets(shots, sectors) {
   return out;
 }
 
-/** Round 6: one sheet, one PC frame (small vortex) per zone, BAZA | BEZ CIENIA (the candidate with ?objContrast=off: the painted lots'
- *  step shadow is the only difference), scaled down until the PNG is under 5 MB. */
-async function stepSheet(sectors) {
-  const { chromium } = await import('./lib.mjs');
-  const browser = await chromium.launch();
-  try {
-    const page = await browser.newPage();
-    const data = sectors.map(sec => ({ title: SECTORS[sec][0], files: ['base', 'bezcienia'].map(v => path.join(SHOTS, v, `pc-small-${sec}.png`)).map(f => fs.existsSync(f) ? 'data:image/png;base64,' + fs.readFileSync(f).toString('base64') : null) }));
-    const file = path.join(SHOTS, 'final-cien.png');
-    let colw = 960, b64 = '';
-    for (let tries = 0; tries < 10; tries++) {
-      b64 = await page.evaluate(async ({ data, COLW }) => {
-        const load = (u) => new Promise((res) => { if (!u) return res(null); const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = u; });
-        const HEAD = 40, LAB = 26, rows = [];
-        for (const d of data) { const ims = await Promise.all(d.files.map(load)), any = ims.find(Boolean); if (any) rows.push({ d, ims, h: Math.round(COLW * any.naturalHeight / any.naturalWidth) }); }
-        const cv = document.createElement('canvas');
-        cv.width = COLW * 2; cv.height = HEAD + rows.reduce((a, r) => a + r.h + LAB, 0);
-        const g = cv.getContext('2d');
-        g.fillStyle = '#0b0f17'; g.fillRect(0, 0, cv.width, cv.height);
-        g.fillStyle = '#f2f8ff'; g.font = '700 20px sans-serif'; g.textBaseline = 'middle';
-        ['PRZED: baza (cień działki)', 'PO: bez cienia na malowanych działkach (?objContrast=off)'].forEach((v, i) => g.fillText(v, i * COLW + 12, HEAD / 2));
-        let y = HEAD;
-        for (const r of rows) {
-          g.fillStyle = '#9fb2c8'; g.font = '600 15px sans-serif'; g.fillText(`${r.d.title} · pc 1920×1080 · wir mały (T2)`, 12, y + LAB / 2);
-          y += LAB;
-          r.ims.forEach((im, i) => { if (im) { g.imageSmoothingQuality = 'high'; g.drawImage(im, i * COLW, y, COLW, r.h); } });
-          y += r.h;
-        }
-        return cv.toDataURL('image/png').split(',')[1];
-      }, { data, COLW: colw });
-      if (b64.length * 0.75 < SHEET_MAX) break;
-      colw = Math.floor(colw * 0.85);
-    }
-    fs.writeFileSync(file, Buffer.from(b64, 'base64'));
-    const bytes = fs.statSync(file).size;
-    const out = { file: path.relative(ROOT, file), bytes, MB: +(bytes / 1e6).toFixed(2), under5MB: bytes < SHEET_MAX, colw };
-    console.log(`  step sheet ${out.file} (${bytes} B = ${out.MB} MB, ${colw} px per column)`);
-    return out;
-  } finally { await browser.close(); }
-}
-
 async function shoot(url, name, query, shots, sectors, metrics) {
   const dir = path.join(SHOTS, name);
   fs.mkdirSync(dir, { recursive: true });
@@ -411,7 +378,7 @@ async function shoot(url, name, query, shots, sectors, metrics) {
       metrics.errors[name].push(...g.errors);
     } finally { await g.browser.close(); }
   }
-  if (name === 'off') fs.rmSync(dir, { recursive: true, force: true });   // ('bezcienia' is kept: the step sheet reads it)
+  if (name === 'off' || name === 'bezcienia') fs.rmSync(dir, { recursive: true, force: true });   // hashes only (no sheet reads them)
   console.log(`  ${name}: done (${metrics.errors[name].length} errors)`);
 }
 
@@ -426,7 +393,7 @@ export async function run({ base, shots = SHOT_SET, sectors = Object.keys(SECTOR
   try {
     await shoot(bs.url, 'base', '', shots, sectors, metrics);
     await shoot(cs.url, 'kandydat', '', shots, sectors, metrics);
-    metrics.welcome = { base: await welcomeFloorHash(bs.url), cand: await welcomeFloorHash(cs.url) };   // round 7
+    metrics.welcome = { base: await welcomeFloorHash(bs.url), cand: await welcomeFloorHash(cs.url), candContrast: await welcomeFloorHash(cs.url, true) };   // rounds 7-8
     if (doOff) {
       await shoot(cs.url, 'off', '?objContrast=off&lotStep=on', ['pc-small'], sectors, metrics);
       await shoot(cs.url, 'bezcienia', '?objContrast=off', ['pc-small'], sectors, metrics);   // round 6: the painted lots' step shadow gone
@@ -464,32 +431,48 @@ export async function run({ base, shots = SHOT_SET, sectors = Object.keys(SECTOR
   const mE = medOf(cand.map(([, s]) => s.edgeEdible)), bE = medOf(bas.map(([, s]) => s.edgeEdible));
   results.push(report(`objcontrast1: candidate edible edge contrast above the base (median ${mE} vs ${bE})`, mE > bE, `${mE} vs ${bE}`));
   {
-    const wb = metrics.welcome.base, wc = metrics.welcome.cand;
-    results.push(report('objcontrast1 WELCOME (round 7): the welcome scene / menu floor (SCREEN_FLOOR) is pixel-identical to the base -- the contrast touches only the round\'s floor', !wb.startsWith('unstable') && wb === wc, `base ${wb} · candidate ${wc}`));
+    // round 8: the round's floor is really toned -- every candidate scene darker and less saturated than the same base scene
+    const pairs = cand.map(([k, s]) => [k, s, metrics.scenes[k.replace(/^kandydat/, 'base')]]);
+    const notBelow = pairs.filter(([, s, b]) => !b || !(s.floorLuma < b.floorLuma && s.floorChroma < b.floorChroma));
+    results.push(report(`objcontrast1 FLOOR (round 8): the round's lot luma and chroma below the base in every candidate scene (${pairs.length})`, pairs.length > 0 && !notBelow.length,
+      notBelow.map(([k, s, b]) => `${k}: ${s.floorLuma}/${s.floorChroma} vs ${b ? b.floorLuma + '/' + b.floorChroma : 'no base'}`).join('; ') || `luma median ${medOf(pairs.map(([, s]) => s.floorLuma))} vs ${medOf(pairs.map(([, , b]) => b.floorLuma))}, chroma ${medOf(pairs.map(([, s]) => s.floorChroma))} vs ${medOf(pairs.map(([, , b]) => b.floorChroma))}`));
+  }
+  {
+    const wb = metrics.welcome.base, wc = metrics.welcome.cand, wx = metrics.welcome.candContrast, stable = (h) => !h.startsWith('unstable');
+    results.push(report('objcontrast1 WELCOME (round 7): the welcome scene / menu floor (SCREEN_FLOOR) is pixel-identical to the base -- the contrast touches only the round\'s floor', stable(wb) && stable(wc) && wb === wc, `base ${wb} · candidate ${wc}`));
+    results.push(report('objcontrast1 WELCOME+ (round 8, positive control): the same scene with the contrast forced on differs from the base (painted, decoded lots are in the frame)', stable(wb) && stable(wx) && wx !== wb, `base ${wb} · candidate with contrast ${wx}`));
   }
   if (doOff) {
     const offs = all.filter(([k]) => k.startsWith('off|')), bad = offs.filter(([k, s]) => { const b = metrics.scenes[k.replace(/^off/, 'base')]; return !b || b.hash !== s.hash; });
     results.push(report('objcontrast1 OFF: with ?objContrast=off&lotStep=on the candidate draws every staged PC frame pixel-identical to the base (nothing but the contrast and the painted lots\' step shadow changed)', offs.length > 0 && !bad.length, bad.map(([k]) => k).join('; ') || `${offs.length} frames equal`));
-    const st = all.filter(([k]) => k.startsWith('bezcienia|')), same = st.filter(([k, s]) => { const b = metrics.scenes[k.replace(/^bezcienia/, 'base')]; return !b || b.hash === s.hash; });
+    const st = all.filter(([k]) => k.startsWith('bezcienia|'));
     results.push(report('objcontrast1 STEP (round 7): with ?objContrast=off alone the candidate draws every staged PC frame pixel-identical to the base too (the lots\' step shadow went with the contrast, so ?lotStep=on is redundant)', st.length > 0 && !st.filter(([k, s]) => { const b = metrics.scenes[k.replace(/^bezcienia/, 'base')]; return !b || b.hash !== s.hash; }).length, `${st.length} frames`));
-  } else results.push(report('objcontrast1 OFF', true, 'NOT RUN: --nooff'));
+  } else results.push(notRun('objcontrast1 OFF + STEP', '--nooff'));
   if (doMem) {
     const k = metrics.memory.kandydat || {}, ok = ['q2', 'q3'].every(q => k[q] && k[q].oneReady && k[q].oneCopies === 21 && k[q].oneEat === 0 && k[q].allReady && k[q].copies === 42 && k[q].plainBitmaps === 0 && k[q].netMB < 0 && k[q].halfOk);
     results.push(report('objcontrast1 MEM: at 2 px and 3 px one copy asked per kind decodes only that one (21), both asked = all 42 outlined copies, no bitmap itself decoded, every copy at the game\'s half size, net memory (decoded copies - the base\'s bitmaps) below 0', ok, JSON.stringify({ q2: k.q2, q3: k.q3 })));
-  } else results.push(report('objcontrast1 MEM', true, 'NOT RUN: --nomem'));
+  } else results.push(notRun('objcontrast1 MEM', '--nomem'));
   if (doPop) {
     const p = metrics.popin || {}, pb = metrics.popinBase || {};
     results.push(report('objcontrast1 POP: a real phone round started from the menu can draw the kinds of its first frame and then all 21 as outlined copies (base: bitmaps, reported)', p.firstMs != null && p.allMs != null, `candidate ${JSON.stringify(p)} · base ${JSON.stringify(pb)}`));
-  } else results.push(report('objcontrast1 POP', true, 'NOT RUN: --nopopin'));
+  } else results.push(notRun('objcontrast1 POP', '--nopopin'));
   if (doBuild) {
     const b = metrics.build || {}, ok = ['q2', 'q3'].every(q => b[q] && b[q].kinds === 21 && b[q].sameKinds && b[q].builtFromRepoBitmaps && !b[q].bad.length);
     results.push(report('objcontrast1 BUILD: objects-contrast-2.js / -3.js hold both copies of the 21 kinds, built from the objects-raster-*.js in the repo now, w = 2 x half x q, 0.5 <= k <= 1', ok, JSON.stringify(b)));
-  } else results.push(report('objcontrast1 BUILD', true, 'NOT RUN: --nobuild'));
+  } else results.push(notRun('objcontrast1 BUILD', '--nobuild'));
   if (metrics.sheets) {
     const sh = Object.entries(metrics.sheets);
     results.push(report('objcontrast1 SHEETS: every final-<strefa>.png under 5 MB (5,000,000 bytes)', sh.length > 0 && sh.every(([, s]) => s.under5MB), sh.map(([k, s]) => `${k} ${s.bytes} B`).join('; ')));
-  }
+  } else results.push(notRun('objcontrast1 SHEETS', '--nosheets'));
+  const tally = { PASS: results.filter(r => r.ok && !r.notRun).length, FAIL: results.filter(r => !r.ok).length, 'NOT RUN': results.filter(r => r.notRun).length };
+  console.log(`objcontrast1 total: ${tally.PASS} PASS / ${tally.FAIL} FAIL / ${tally['NOT RUN']} NOT RUN`);
   return results;
+}
+
+/** A check this run did not execute (its switch was given): printed and counted as NOT RUN, never as PASS (it does not fail the exit code). */
+function notRun(name, why) {
+  console.log(`NOT RUN  ${name}  — ${why}`);
+  return { name, ok: true, notRun: true, details: 'NOT RUN: ' + why };
 }
 
 if (isMain(import.meta.url)) {

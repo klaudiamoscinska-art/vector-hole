@@ -259,7 +259,10 @@ ma od v22 — kolejne rundy i próby misji startują od razu).
   i nie liczy nic — ani w menu, ani w rundzie, ani przy zmianie zestawu 3 px → 2 px. Menu nie ładuje żadnej bitmapy (jak w bazie).
   Wygląd i rozmiar bez zmian względem rundy 4 (T1 zapisane bezstratnie, reszta WebP 0,85 od rundy 6 — kontur nie rozmywa się). Dekodowana jest tylko kopia, którą
   obiekt właśnie pokazuje (jadalna albo za duża); druga dopiero, gdy jest potrzebna (np. przy odblokowaniu — do tego czasu, przez kilka
-  klatek, obiekt zostaje przy kopii „za duża”). Malowane działki Areny nie mają już ciemnego pasa „stopnia” u góry i z lewej (zostaje na
+  klatek, obiekt zostaje przy kopii „za duża”). Obiekt za duży nigdy nie dostaje jasnego rantu: dopóki jego kopia „za duża” się nie
+  zdekoduje, rysuje się wektorowo; w czasie SZAŁU gra z góry dekoduje kopie „za duża” obiektów odblokowanych SZAŁEM, więc po jego końcu
+  od razu wracają do samego konturu. Przygaszenie działek i brak pasa „stopnia” dotyczą tylko podłogi rundy (Arena, Wyzwanie dnia);
+  scena powitalna i menu wyglądają jak w bazie. Malowane działki Areny nie mają już ciemnego pasa „stopnia” u góry i z lewej (zostaje na
   działkach wektorowych: Kampania, gfx 0). Do czasu
   zdekodowania obiekt rysuje się wektorowo, jak w bazie. **Kontur jest wliczony w rozmiar** (decyzja właścicielki, runda 3; miary z rundy 4): obiekt jadalny (kontur + rant)
   ma postrzegany rozmiar P (miara SCALE-FIX) równy grafice bez obrysu (±2%, T1 też); obiekt za duży (sam kontur) ma dłuższy bok L
