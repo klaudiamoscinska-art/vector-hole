@@ -237,11 +237,46 @@ ma od v22 — kolejne rundy i próby misji startują od razu).
   (`Game.lockBadgePlacements()`): nad obrazem, a gdy tam nie wolno — pod nim, potem obok (od strony z dala od wiru); nigdy na
   narysowanym wirze, panelu HUD, minimapie, obrazie innego oznaczonego obiektu ani innej plakietce, zawsze w bezpiecznym obszarze
   ekranu; brak miejsca = brak plakietki w tej klatce (napis „ZA DUŻE” i tak pojawi się przy kontakcie). Jadalny obiekt nie ma
-  plakietki, ma pierścień. Obejmuje też mały portal T4 (Burza portali). Plakietka to jedna płócienna kopia na tier w cache,
+  plakietki, ma pierścień (od GG-OBJ-CONTRAST-01 na bitmapach: jasny rant). Obejmuje też mały portal T4 (Burza portali). Plakietka to jedna płócienna kopia na tier w cache,
   jedno `drawImage`. Tylko Arena/Wyzwanie dnia (`render()`; Kampania ma własny renderer).
   Zasięg jedzenia (poza fragmentem T1 gracza — patrz V2g niżej), progi, hitboxy, wygląd T1, Złoty Rdzeń, Kampania, menu bez zmian. Reguła spawnu „obraz nie na obrazie” liczy obraz
   w nowej skali (RNG, liczba i rodzaje obiektów, promienie bez zmian). Wariant A (obraz = 0,88 wiru przy progu, ×1,21–2,0)
   odrzucony: obrazy daleko poza hitboxem i +38% czasu klatki w gęstej scenie telefonu.
+- **Kontrast obiektów Areny (GG-OBJ-CONTRAST-01, tylko wygląd; Arena i Wyzwanie dnia):** malowane działki były jasne i w tych
+  samych neonach co obiekty (różowa skrzynia znikała na różowej działce). Wybrany zestaw: **mocno** (decyzja właścicielki
+  2026-12-04, po porównaniu z „delikatnie” i „średnio”). (T) Każda malowana działka Areny (Plac, Dachy, Port, Park, Galeria, Rdzeń)
+  jest przy malowaniu kawałka podłogi raz przygaszona ku nocnemu granatowi (42%) i w 55% odbarwiona (jasność pikseli zostaje);
+  jezdnie, chodniki, krawężniki, latarnie, napisy dzielnic i pierścienie Rdzenia bez zmian. (O) Obiekt-bitmapa ma ciemny kontur
+  przy sylwetce. (J) Obiekt, który wir gracza może zjeść teraz (ta sama bramka co jedzenie, z SZAŁEM), ma dodatkowo jasny rant na
+  zewnątrz konturu — w kolorze klasy rozjaśnionym ku bieli (barwa klasy zostaje, jasność odcina go od działki w tym samym kolorze);
+  za duży — sam ciemny kontur. Rant zastępuje pulsujący pierścień „mogę zjeść” na obiektach-bitmapach (jeden znak, nie dwa);
+  pierścień zostaje na wyglądzie wektorowym (gfx 0, bitmapa jeszcze niezdekodowana). Plakietka blokady bez zmian. Na małych oknach
+  (zestaw bitmap 2 px) kontur ma co najmniej 4 px bitmapy (2 jednostki świata), rant 3 px (1,5 jednostki); w oknie CrazyGames
+  800×450 to ok. 1 px ekranu, więc zysk jest tam mały (kontrast krawędzi jadalnych 45 → 51, na komputerze 33 → 183). **Kontury są gotowe w plikach gry**
+  (decyzja właścicielki A, runda 5, 2026-12-07): obie kopie każdej bitmapy — „jadalna” (kontur + rant) i „za duża” (sam kontur) —
+  powstają raz przy budowie (`tools/build-object-contrast.mjs`, ten sam algorytm co w rundzie 4) i leżą w `objects-contrast-2.js` /
+  `-3.js`; przeglądarka tylko je dekoduje, jak wcześniej same bitmapy (na żądanie w pierwszej rundzie Areny, T1–T6 co kilkadziesiąt ms),
+  i nie liczy nic — ani w menu, ani w rundzie, ani przy zmianie zestawu 3 px → 2 px. Menu nie ładuje żadnej bitmapy (jak w bazie).
+  Wygląd i rozmiar bez zmian względem rundy 4 (T1 zapisane bezstratnie, reszta WebP 0,85 od rundy 6 — kontur nie rozmywa się). Dekodowana jest tylko kopia, którą
+  obiekt właśnie pokazuje (jadalna albo za duża); druga dopiero, gdy jest potrzebna (np. przy odblokowaniu — do tego czasu, przez kilka
+  klatek, obiekt zostaje przy kopii „za duża”). Obiekt za duży nigdy nie dostaje jasnego rantu: dopóki jego kopia „za duża” się nie
+  zdekoduje, rysuje się wektorowo; gdy rozgrzewka trwa w czasie SZAŁU (np. po zmianie zestawu), gra z góry dekoduje kopie „za duża” obiektów odblokowanych SZAŁEM, więc po jego końcu
+  od razu wracają do samego konturu; w innym razie mogą przez chwilę dekodowania rysować się wektorowo (nigdy z jasnym rantem). Przygaszenie działek i brak pasa „stopnia” dotyczą tylko podłogi rundy (Arena, Wyzwanie dnia);
+  scena powitalna i menu wyglądają jak w bazie. Malowane działki Areny nie mają już ciemnego pasa „stopnia” u góry i z lewej (zostaje na
+  działkach wektorowych: Kampania, zapas przed dekodowaniem, scena powitalna; gfx 0 w Arenie i Wyzwaniu dnia rysuje teksturę 512, więc ma przygaszone tło bez pasa „stopnia”, jak wyższa jakość). Do czasu
+  zdekodowania obiekt rysuje się wektorowo, jak w bazie. **Kontur jest wliczony w rozmiar** (decyzja właścicielki, runda 3; miary z rundy 4): obiekt jadalny (kontur + rant)
+  ma postrzegany rozmiar P (miara SCALE-FIX) równy grafice bez obrysu (±2%, T1 też); obiekt za duży (sam kontur) ma dłuższy bok L
+  równy grafice razem z jej miękką krawędzią (do 3% dłuższy niż sam nieprzezroczysty obrys), więc nigdy nie wygląda na krótszy od
+  grafiki ani na mniejszy od wiru (L/dysk 1,01–1,11, sama grafika 0,99–1,08). Grafika w środku jest odpowiednio mniejsza (zestaw 3 px:
+  jadalne ×0,69–0,90, za duże ×0,84–0,97), więc przy odblokowaniu grafika w środku maleje o 6–21% (k jadalne / k za duże ×0,79–0,94;
+  najwięcej latarnia, fragment, kapsuła), a cały obiekt z dłuższego boku przechodzi na rozmiar P. Szerokości konturu i rantu na
+  ekranie zostają jak w „mocno” (kopia ma je szersze o 1/skala); wyjątek: bardzo mały obiekt (T1 na zestawie 2 px), którego grafika
+  zmalałaby poniżej ×0,7 — tam kontur jest węższy albo bez poszerzenia. Przy odblokowaniu obiekt z obrysem ma 0,80–0,92 dysku wiru
+  (sama grafika 0,86–0,94). Cienkie obiekty (latarnia, węzeł, ławka) są przez kontur grubsze, więc jadalne mają dłuższy bok do ~13%
+  krótszy niż sama grafika.
+  Hitbox, promienie, zasięg i jedzenie bez zmian. Siły podłogi w stałej `OBJECT_CONTRAST` (`game.js`), szerokości konturu i rantu w `EDGE` narzędzia
+  `tools/build-object-contrast.mjs` (zmiana = przebudowa kopii); bez przełącznika dla gracza.
+  Kampania, menu, gfx 0 (obiekty wektorowe, bez konturów; tło gfx 0 w Arenie — jak wyżej) bez zmian.
 - **Skok wzrostu i rozmiary obiektów Areny (GG-SIZE-CONSISTENCY-01, wariant B; Arena i Wyzwanie dnia):** jadalność T2–T6 to
   próg tieru, a wewnątrz tieru wir rósł ×1,31–1,67 — przez 13–84% tieru wyglądał na większy od obiektów, których jeszcze nie
   mógł zjeść (wir rysuje nieprzezroczysty dysk do 1,07 R). Teraz:

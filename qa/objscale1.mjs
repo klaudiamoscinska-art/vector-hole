@@ -121,8 +121,8 @@ function derive(M) {
 /* -------------------------------------------------------------- draw -------------------------------------------------------------- */
 /** In the page: every T2-T6 kind and both T1 kinds drawn by the game's own drawObjectArt (t = 0, seed 0: no bob, no breathe) for an Arena object
  *  (raster: true) at gfx 2 (bitmap) and gfx 0 (vector, lite), and for Campaign (no raster): P of the drawn pixels and a hash of them. */
-async function drawn(page) {
-  return page.evaluate(async ({ KINDS, ALPHA }) => {
+async function drawn(page, edible) {   // edible (GG-OBJ-CONTRAST-01, the candidate's default look): the outlined edible / locked look
+  return page.evaluate(async ({ KINDS, ALPHA, edible }) => {
     const m = await import(document.querySelector('script[type="module"][src]').src);
     const T = m.TIERS, kindTier = {}; for (const [name, t] of Object.entries(T)) for (const k of t.subtypes) kindTier[k] = name;
     const kinds = ['fragment', 'kapsula', ...Object.keys(KINDS)];
@@ -135,19 +135,25 @@ async function drawn(page) {
       const d = c.getImageData(0, 0, cv.width, cv.height).data; let a = 0, x0 = 1e9, x1 = -1, y0 = 1e9, y1 = -1;
       for (let j = 0; j < cv.height; j++) for (let i = 0; i < cv.width; i++) if (d[(j * cv.width + i) * 4 + 3] > 170) { a++; if (i < x0) x0 = i; if (i > x1) x1 = i; if (j < y0) y0 = j; if (j > y1) y1 = j; }
       const E = Math.max(x1 + 1 - x0, y1 + 1 - y0) / S / 2, V = Math.sqrt(a / (S * S) / Math.PI);
-      return { P: Math.sqrt(E * V), reach: Math.max(Math.abs(x0 / S - H), Math.abs((x1 + 1) / S - H), Math.abs(y0 / S - H), Math.abs((y1 + 1) / S - H)) / r, hash: fnv(d) };
+      return { P: Math.sqrt(E * V), L: E * 2, reach: Math.max(Math.abs(x0 / S - H), Math.abs((x1 + 1) / S - H), Math.abs(y0 / S - H), Math.abs((y1 + 1) / S - H)) / r, hash: fnv(d) };
     };
     const out = { gfx2: {}, gfx0: {}, campaign: {} };
     g.applyGfx(2); m.__qaRaster.setMax(3); m.__qaRaster.switchTo(3);
     for (const k of kinds) m.__qaRaster.get(k, T[kindTier[k]].minR);
     await new Promise(r => setTimeout(r, 2500));
-    for (const k of kinds) { out.gfx2[k] = one(k, { raster: true }); out.campaign[k] = one(k, {}); }
+    // GG-OBJ-CONTRAST-01 (round 5): the outlined copies are ready-made pictures (objects-contrast-*.js): ready = both copies decoded
+    const both = (k) => { const r = T[kindTier[k]].minR, a = m.__qaRaster.get(k, r, true), b = m.__qaRaster.get(k, r, false); return a && b && a.c && b.c ? [a.c, b.c] : null; };
+    if (edible !== undefined) for (let i = 0; i < 300 && !kinds.every(both); i++) await new Promise(r => setTimeout(r, 50));
+    const ro = edible === undefined ? { raster: true } : { raster: true, edible };
+    for (const k of kinds) { out.gfx2[k] = one(k, ro); out.campaign[k] = one(k, {}); }
     out.bitmapReady = kinds.every(k => !!m.__qaRaster.get(k, T[kindTier[k]].minR));
+    if (edible !== undefined) out.outlinedAll = kinds.every(k => !!both(k));
+    if (edible !== undefined) { out.k = {}; for (const k of kinds) { const st = both(k); if (st) out.k[k] = [st[0].k, st[1].k]; } }
     g.applyGfx(0);
-    for (const k of kinds) out.gfx0[k] = one(k, { raster: true });
+    for (const k of kinds) out.gfx0[k] = one(k, ro);
     g.applyGfx(2);
     return out;
-  }, { KINDS, ALPHA });
+  }, { KINDS, ALPHA, edible });
 }
 
 /* ------------------------------------------------------------- signal ------------------------------------------------------------- */
@@ -412,6 +418,16 @@ export async function run({ base, only = ['rule', 'draw', 'signal', 'layout', 's
       data[name] = {};
       if (only.includes('rule')) data[name].M = await measure(g.page);
       if (only.includes('draw')) data[name].D = await drawn(g.page);
+      // GG-OBJ-CONTRAST-01: the candidate's default look outlines every Arena picture (a contour around the art, counted in the picture's
+      // size since round 3: the outlined picture is drawn smaller so that it takes what the art took) and so changes T1's pixels. The
+      // SCALE-FIX contract is checked twice: on the art (a second candidate page with ?objContrast=off, loopback QA switch: the base look --
+      // pictures follow the table, T1 and Campaign pixel-identical) and on the outlined pictures as the round draws them (Don: locked /
+      // edible look -- the same table, T1 the same size, the cull margin). qa/objcontrast1.mjs checks the contrast itself.
+      if (only.includes('draw') && name === 'cand') {
+        data[name].Don = await drawn(g.page, false); data[name].DonE = await drawn(g.page, true);
+        const g2 = await session(srv.url + '?objContrast=off', 'pc');
+        try { data[name].D = await drawn(g2.page); data[name].errors2 = g2.errors.slice(); } finally { await g2.browser.close(); }
+      }
       if (only.includes('layout')) data[name].L = await layouts(g.page, Array.from({ length: seeds }, (_, i) => 1000 + i * 7919));
       if (only.includes('source')) data[name].E = await eatProbe(g.page);
       if (only.includes('signal') && name === 'cand') data[name].S = await signal(g.page, contactTable(data[name].M || await measure(g.page)));
@@ -491,9 +507,29 @@ export async function run({ base, only = ['rule', 'draw', 'signal', 'layout', 's
     const camp = Object.keys(C.campaign).filter(k => C.campaign[k].hash !== B.campaign[k].hash);
     check('SF-DRAW-campaign: Campaign / menu looks (no raster flag) pixel-identical to base, all 21 kinds', camp.length === 0, { camp });
     const reach = [];
-    for (const p of ['gfx2', 'gfx0']) for (const k of Object.keys(KINDS)) { const r = data.cand.M ? data.cand.M.kinds[k].r : 20; if (C[p][k].reach * r > 2 * r + 30) reach.push(`${p} ${k} ${C[p][k].reach.toFixed(2)} r`); }
+    for (const p of ['gfx2', 'gfx0']) for (const k of Object.keys(KINDS)) for (const Con of [C, data.cand.Don, data.cand.DonE].filter(Boolean)) { const r = data.cand.M ? data.cand.M.kinds[k].r : 20; if (Con[p][k].reach * r > 2 * r + 30) reach.push(`${p} ${k} ${Con[p][k].reach.toFixed(2)} r`); }
     check('SF-DRAW-cull: every picture stays inside the view test margin (2 r + 30, isInView) -- no pop at the screen edge', reach.length === 0, { reach });
-    results.draw = { base: B, cand: C };
+    if (data.cand.Don) { // round 3: the contour counts in the size -- the outlined pictures keep the same contract
+      // round 4 (the owner): an edible picture keeps the art's perceived size P (+-4 %), a locked one (too big) its longer side L --
+      // one-sided: never shorter than the art (-1 % for the measure), at most 5 % longer (the locked copy keeps the art's soft edge,
+      // alpha > 60, up to 3 % past its opaque edge, see objectContrastWork(); read here at alpha > 170 the art's soft side is ~1 % shorter)
+      const od = [], o1 = [], line = [], off = (M, got) => M === 'P' ? Math.abs(got - 1) > 0.04 : got < 0.99 || got > 1.05;
+      for (const [look, O, M] of [['locked', data.cand.Don, 'L'], ['edible', data.cand.DonE, 'P']]) {
+        for (const k of Object.keys(KINDS)) { const got = O.gfx2[k][M] / C.gfx2[k][M]; if (off(M, got)) od.push(`${look} ${k}: ${M} x${got.toFixed(3)}`); }
+        for (const k of T1) { const got = O.gfx2[k][M] / B.gfx2[k][M]; if (off(M, got)) o1.push(`${look} ${k}: ${M} x${got.toFixed(3)}`); }
+        const g = Object.keys(KINDS).map(k => O.gfx2[k][M] / C.gfx2[k][M]), g1 = T1.map(k => O.gfx2[k][M] / C.gfx2[k][M]);
+        line.push(`${look} (${M}): T2-T6 x${Math.min(...g).toFixed(3)}-x${Math.max(...g).toFixed(3)}, T1 x${Math.min(...g1).toFixed(3)}-x${Math.max(...g1).toFixed(3)}`);
+      }
+      // the table itself is SF-DRAW-scale's (art vs base); the outlined picture must take what the candidate's art takes
+      check('SF-DRAW-outlined-ready: every kind drawn from its outlined copies, locked and edible look (else the checks below would measure the art)', data.cand.Don.outlinedAll && data.cand.DonE.outlinedAll, { locked: data.cand.Don.outlinedAll, edible: data.cand.DonE.outlinedAll });
+      check('SF-DRAW-scale-outlined: the outlined T2-T6 picture (gfx 2) keeps the art picture size: edible look P +-4 %, locked look L (the longer side) x0.99-x1.05', od.length === 0, { od });
+      check('SF-DRAW-T1-outlined: the outlined T1 (fragment, kapsula) keeps the base picture size: edible look P +-4 %, locked look L x0.99-x1.05', o1.length === 0, { o1 });
+      console.log('outlined vs art (gfx 2, outlined / art): ' + line.join('; '));
+      // the art inside the contour changes size when an object unlocks (locked copy -> edible copy): k_eat / k_big, 3 px set (informative)
+      const K = data.cand.DonE.k || {};
+      console.log('unlock jump (art inside, 3 px, k_eat / k_big): ' + Object.keys(K).map(k => `${k} x${(K[k][0] / K[k][1]).toFixed(3)}`).join(', '));
+    }
+    results.draw = { base: B, cand: C, candOutlined: data.cand.Don || null, candOutlinedEdible: data.cand.DonE || null };
   }
 
   if (only.includes('layout')) {
@@ -557,7 +593,7 @@ export async function run({ base, only = ['rule', 'draw', 'signal', 'layout', 's
     check('SF-SOURCE-files: index.html, style.css and both bitmap sets unchanged', files.length === 0, { files });
   }
 
-  const errs = [...(data.base.errors || []), ...(data.cand.errors || [])];
+  const errs = [...(data.base.errors || []), ...(data.cand.errors || []), ...(data.cand.errors2 || [])];
   check('SF-ERRORS: no page errors', errs.length === 0, { errs: errs.slice(0, 5) });
   fs.writeFileSync(path.join(DIR, 'results.json'), JSON.stringify(results, null, 1));
   return ok;

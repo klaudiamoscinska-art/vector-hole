@@ -8,6 +8,7 @@
 //  - OR-3 fallback = the base: broken images, gfx 0, and the first paint before any decode draw pixel-identical frames to the base
 //  - OR-4 selective cache: a decode replaces no sprite-cache entry and no floor chunk; quality 0 drops both bitmap sets; a switch keeps one set
 //  - OR-5 only the Arena's WorldObject asks for a bitmap: Campaign missions and the menu load none and draw frames identical to the base
+//    (GG-OBJ-CONTRAST-01 round 5: the menu decodes nothing ahead again -- the outlined copies are ready-made -- so the base contract holds)
 //  - OR-6 the raster flag appears exactly where the Arena draws a WorldObject (static check of game.js)
 // Usage: node qa/objraster2.mjs --base=../vh-objr-base [--pack=DIR]
 import fs from 'node:fs';
@@ -150,17 +151,23 @@ export async function run(url, baseUrl, pack) {
   const baseFrames = await frames(baseUrl), baseFrames2 = await frames(baseUrl);
   const detA = JSON.stringify(baseFrames) === JSON.stringify(baseFrames2);
   const withR = await frames(url);
-  // GG-OBJECTS-FIX-03: OR-3c/d/e compare the DRAWING with the base: the candidate's layout step (separateObjects / settleRespawn,
-  // instance overrides, QA only) is off there so both draw the same positions; the layout itself is OR-2 + qa/objfix3.mjs
-  const brokenAfter = await frames(url, { init: LAYOUT_OFF + BREAK }), brokenBase = await frames(baseUrl, { init: BREAK });
-  const g0Base = await frames(baseUrl, { gfx: 0, wait: 300 }), g0After = await frames(url, { gfx: 0, wait: 300, init: LAYOUT_OFF });
-  const imBase = await frames(baseUrl, { immediate: true }), imAfter = await frames(url, { immediate: true, init: LAYOUT_OFF });
-  const g1Base = await frames(baseUrl, { gfx: 1, init: BREAK }), g1Broken = await frames(url, { gfx: 1, init: LAYOUT_OFF + BREAK });
+  // GG-OBJECTS-FIX-03: OR-3c/d/e compare the DRAWING with the base: the layout step (separateObjects / settleRespawn, instance
+  // overrides, QA only) is off on BOTH sides so they draw the same positions whatever the base has (since 0d06ce9 the base has the step
+  // too, so turning it off only in the candidate made these three fail on the base itself); the layout itself is OR-2 + qa/objfix3.mjs.
+  // GG-OBJ-CONTRAST-01: the candidate runs with ?objContrast=off (loopback QA switch: no lot toning, no outlines -- the base look),
+  // because the toned lots differ from the base on purpose in every Arena frame; with it off, any other change to the object drawing
+  // (fallback, gfx 0, the first paint) still shows. The contrast itself is checked by qa/objcontrast1.mjs (OFF / frames).
+  // Round 6: a painted lot lost its step shadow (independent of the contrast), so &lotStep=on (loopback QA switch) draws it back here.
+  const OFF = url + '?objContrast=off&lotStep=on';
+  const brokenAfter = await frames(OFF, { init: LAYOUT_OFF + BREAK }), brokenBase = await frames(baseUrl, { init: LAYOUT_OFF + BREAK });
+  const g0Base = await frames(baseUrl, { gfx: 0, wait: 300, init: LAYOUT_OFF }), g0After = await frames(OFF, { gfx: 0, wait: 300, init: LAYOUT_OFF });
+  const imBase = await frames(baseUrl, { immediate: true, init: LAYOUT_OFF }), imAfter = await frames(OFF, { immediate: true, init: LAYOUT_OFF });
+  const g1Base = await frames(baseUrl, { gfx: 1, init: LAYOUT_OFF + BREAK }), g1Broken = await frames(OFF, { gfx: 1, init: LAYOUT_OFF + BREAK });
   results.push(report('OR-3a the base renders deterministic frames (two runs equal) -> the comparison is sound', detA && baseFrames.errors === 0, JSON.stringify(baseFrames)));
   results.push(report('OR-3b with the bitmaps decoded the staged Arena frames DIFFER from the base (the new look is drawn)', withR.p !== baseFrames.p && withR.R !== baseFrames.R && withR.errors === 0, `${withR.p}/${withR.R} vs ${baseFrames.p}/${baseFrames.R}`));
-  results.push(report('OR-3c every bitmap undecodable -> frames pixel-identical to the base loaded with the same hook (gfx 2 and gfx 1; same positions: layout step off)', brokenAfter.p === brokenBase.p && brokenAfter.R === brokenBase.R && g1Broken.p === g1Base.p && g1Broken.R === g1Base.R && brokenAfter.errors === 0, `${brokenAfter.p}/${brokenAfter.R} == ${brokenBase.p}/${brokenBase.R}; gfx1 ${g1Broken.p}/${g1Broken.R} == ${g1Base.p}/${g1Base.R}`));
-  results.push(report('OR-3d gfx 0 draws exactly the base frames (vectors; same positions: layout step off)', g0After.p === g0Base.p && g0After.R === g0Base.R, `${g0After.p}/${g0After.R} == ${g0Base.p}/${g0Base.R}`));
-  results.push(report('OR-3e the first paint before any decode is the base frame (vector until the image is ready; same positions: layout step off)', imAfter.p === imBase.p && imAfter.R === imBase.R, `${imAfter.p}/${imAfter.R} == ${imBase.p}/${imBase.R}`));
+  results.push(report('OR-3c every bitmap undecodable -> frames pixel-identical to the base loaded with the same hook (gfx 2 and gfx 1; same positions: layout step off on both; candidate ?objContrast=off)', brokenAfter.p === brokenBase.p && brokenAfter.R === brokenBase.R && g1Broken.p === g1Base.p && g1Broken.R === g1Base.R && brokenAfter.errors === 0, `${brokenAfter.p}/${brokenAfter.R} == ${brokenBase.p}/${brokenBase.R}; gfx1 ${g1Broken.p}/${g1Broken.R} == ${g1Base.p}/${g1Base.R}`));
+  results.push(report('OR-3d gfx 0 draws exactly the base frames (vectors; same positions: layout step off on both; candidate ?objContrast=off)', g0After.p === g0Base.p && g0After.R === g0Base.R, `${g0After.p}/${g0After.R} == ${g0Base.p}/${g0Base.R}`));
+  results.push(report('OR-3e the first paint before any decode is the base frame (vector until the image is ready; same positions: layout step off on both; candidate ?objContrast=off)', imAfter.p === imBase.p && imAfter.R === imBase.R, `${imAfter.p}/${imAfter.R} == ${imBase.p}/${imBase.R}`));
 
   // OR-4 / OR-5 on the exported copy
   const exp = await serve({ root: exportedRoot(ROOT, 'after') }), expBase = await serve({ root: exportedRoot(path.resolve(process.argv.find(a => a.startsWith('--base=')).slice(7)), 'base') });
@@ -189,7 +196,8 @@ export async function run(url, baseUrl, pack) {
     // a dense screen (>= 2.1 device px per world unit): 3 px, the 2 px image of a kind stays in use until its 3 px image is decoded
     gm.zoom = 2.5 / gm.dpr;                              // the frames below measure this density too (Game.render calls fit())
     R.fit(2.5);
-    const fallback = ['samochod', 'fragment', 'kopula'].every((k) => !!R.get(k, { samochod: 34, fragment: 7, kopula: 100 }[k]));
+    // GG-OBJ-CONTRAST-01 round 6: only the outlined copy drawn is decoded (R.want(): the one the player's eat tier draws), so ask for that one
+    const fallback = ['samochod', 'fragment', 'kopula'].every((k) => !!R.get(k, { samochod: 34, fragment: 7, kopula: 100 }[k], R.want ? R.want(k) === 'eat' : undefined));
     const dense1 = { q: R.q, held2: held(2), held3: held(3) };
     await sleep(2200);
     for (let k = 0; k < 6; k++) gm.render(k / 60);

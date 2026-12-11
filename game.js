@@ -14,6 +14,8 @@ import { RM_TEX_768 } from './rm-tex-768.js';
 import { RM_TEX_512 } from './rm-tex-512.js';
 import { OBJECT_RASTER_2PX } from './objects-raster-2.js';
 import { OBJECT_RASTER_3PX } from './objects-raster-3.js';
+import { OBJECT_CONTRAST_2PX } from './objects-contrast-2.js';
+import { OBJECT_CONTRAST_3PX } from './objects-contrast-3.js';
 import { CITY_RASTER_META, CITY_RASTER_DATA } from './city-raster.js';
 import { HOLE_RASTER_META, HOLE_RASTER_DATA } from './hole-raster.js';
 import { FX_RASTER_META, FX_RASTER_DATA } from './fx-raster.js';
@@ -7314,43 +7316,81 @@ const OBJECT_RASTER_META = (() => {
   const m = {};
   for (const t of Object.values(TIERS)) {
     if (t.minR !== t.maxR) continue;
-    for (const k of t.subtypes) if (OBJECT_RASTER_2PX[k]) m[k] = { r: t.minR, half: Math.ceil(t.minR * 1.5 + 6) };
+    for (const k of t.subtypes) if (OBJECT_RASTER_2PX[k]) m[k] = { r: t.minR, half: Math.ceil(t.minR * 1.5 + 6), eatTier: t.minSizeTier };
   }
   return m;
 })();
 const OBJECT_RASTER = {
   max: 0,         // the best size this quality level allows: 0 = off (gfx 0), 2 (gfx 1), 3 (gfx 2)
   q: 0,           // the size in use now (px per world unit): 0 / 2 / 3
-  imgs: { 2: {}, 3: {} },   // kind -> Image (a failed one stays in the list with .failed so it is not retried)
+  // kind -> Image (?objContrast=off: the bitmap) or { eat?, big? } (its outlined copies, GG-OBJ-CONTRAST-01: only the ones asked for so
+  // far are decoded) -- a failed Image stays in the list with .failed so it is not retried
+  imgs: { 2: {}, 3: {} },
   warming: false,
-  /** The bitmap for this kind and radius, or null (draw the vector look). The first request decodes the kind;
-   *  the first one of a size also queues the other kinds a few ms apart so they are ready before they scroll in.
-   *  While the size just switched to is not decoded yet, the other size's image of the kind is used. */
-  get(kind, r) {
+  // GG-OBJ-CONTRAST-01 round 6: the player's eat tier (Game.holeCanEat(): size tier + SZAŁ), set by Game.render() before the objects are
+  // drawn -- the warm-up decodes, for each kind, the copy that tier draws (eat or big); -1 = not known yet (big)
+  eatTier: -1,
+  // round 8: SZAŁ is on (set with eatTier) -- the warm-up then also decodes the 'big' copy of the kinds SZAŁ unlocked (eatTier equal to
+  // the meta's), so when SZAŁ ends they switch to their rim-less copy at once, not to a light-rimmed 'eat'
+  frenzy: false,
+  /** The picture for this kind and radius, or null (draw the vector look): { img, half } -- the bitmap -- or, with the outlines on,
+   *  { img, half, c } -- the copy for `edible` (eat: true, big: false / not given) and where it goes (c, see drawObjectBitmap()).
+   *  The first request decodes the kind -- only the copy asked for (round 6: the other one waits until it is drawn, e.g. at an unlock);
+   *  the first one of a size also queues the other kinds a few ms apart (each with the copy the player's eat tier draws) so they are
+   *  ready before they scroll in. While the size just switched to is not decoded yet, the other size's picture of the kind is used; an
+   *  edible kind whose eat copy is still decoding keeps its big copy for those frames, never the reverse: a locked kind whose big copy
+   *  is not decoded yet draws the vector look (null) -- a locked object never gets the light rim. During SZAŁ the warm-up also decodes
+   *  the big copy of the kinds SZAŁ unlocked (round 8), so they have it when SZAŁ ends -- only if the warm-up runs while SZAŁ lasts (e.g. after a set change); otherwise such an object may draw the vector look for the few frames its big copy decodes (never with the light rim). */
+  get(kind, r, edible) {
     const q = this.q, meta = OBJECT_RASTER_META[kind];
     // GG-SIZE-CONSISTENCY-01: an Arena object at its ARENA_KIND_RADIUS draws its own (unchanged) bitmap scaled to that radius
     const pr = meta && ARENA_KIND_RADIUS[kind] && Math.round(r) === ARENA_KIND_RADIUS[kind] ? r / meta.r : 1;
     if (!q || !meta || (Math.round(r) !== meta.r && pr === 1) || typeof Image !== 'function') return null;
+    const mode = edible ? 'eat' : 'big';
     let im = this.imgs[q][kind];
-    if (!im) {
-      im = this.load(q, kind);
+    if (!im || (OBJECT_CONTRAST_ON && !im[mode])) {
+      im = this.load(q, kind, mode);
       if (!this.warming) {
         this.warming = true;
-        Object.keys(OBJECT_RASTER_META).forEach((k, i) => setTimeout(() => { if (this.q === q && !this.imgs[q][k]) this.load(q, k); }, 40 + i * 25));
+        Object.keys(OBJECT_RASTER_META).forEach((k, i) => setTimeout(() => {
+          if (this.q !== q) return;
+          if (!this.imgs[q][k]) this.load(q, k, this.want(k));
+          // round 8: SZAŁ on -> the kinds it unlocked also get their big copy (a few decodes, once; nothing per frame)
+          if (OBJECT_CONTRAST_ON && this.frenzy && OBJECT_RASTER_META[k].eatTier === this.eatTier) this.load(q, k, 'big');
+        }, 40 + i * 25));
       }
     }
-    if (OBJECT_RASTER.ready(im)) return { img: im, half: meta.half * pr };
-    const o = this.imgs[q === 3 ? 2 : 3][kind];
-    return o && OBJECT_RASTER.ready(o) ? { img: o, half: meta.half * pr } : null;
+    if (!OBJECT_CONTRAST_ON) {
+      if (OBJECT_RASTER.ready(im)) return { img: im, half: meta.half * pr };
+      const o = this.imgs[q === 3 ? 2 : 3][kind];
+      return o && OBJECT_RASTER.ready(o) ? { img: o, half: meta.half * pr } : null;
+    }
+    const oq = q === 3 ? 2 : 3, o = this.imgs[oq][kind];
+    const pick = (e, m, qq) => e && this.ready(e[m]) ? { img: e[m], half: meta.half * pr, c: OBJECT_CONTRAST_COPY[qq][kind][m] } : null;
+    // the copy asked for; an edible kind may keep its big copy while eat decodes, a locked one never takes eat (no light rim) -> vector
+    return pick(im, mode, q) || pick(o, mode, oq) || (edible ? pick(im, 'big', q) || pick(o, 'big', oq) : null);
   },
-  ready(im) { return im.complete && im.naturalWidth > 0 && !im.failed; },
-  load(q, kind) {
+  /** The copy the player's eat tier draws for this kind (warm-up). */
+  want(kind) { return this.eatTier >= OBJECT_RASTER_META[kind].eatTier ? 'eat' : 'big'; },
+  /** An Image decoded, or (with the outlines on) a kind whose copies asked for so far are all decoded. */
+  ready(im) {
+    if (im instanceof Image) return im.complete && im.naturalWidth > 0 && !im.failed;
+    return !!im && !!(im.eat || im.big) && (!im.eat || this.ready(im.eat)) && (!im.big || this.ready(im.big));
+  },
+  load(q, kind, mode) {
+    if (!OBJECT_CONTRAST_ON) return this.imgs[q][kind] = this.image(OBJECT_RASTER_SRC[q][kind]);
+    // GG-OBJ-CONTRAST-01: an outlined copy, built ahead by tools/build-object-contrast.mjs -- the bitmap itself is not decoded; round 6:
+    // only the copy asked for (eat or big), the other one when it is first drawn
+    const e = this.imgs[q][kind] || (this.imgs[q][kind] = {});
+    if (!e[mode]) e[mode] = this.image(OBJECT_CONTRAST_SRC[q][kind][mode].src);
+    return e;
+  },
+  image(src) {
     const im = new Image();
-    this.imgs[q][kind] = im;
     im.onerror = () => { im.failed = true; };
     // the set just switched to is whole: the set it replaced is dropped (only one is held when nothing is changing)
     im.onload = () => this.settle();
-    im.src = OBJECT_RASTER_SRC[q][kind];
+    im.src = src;
     return im;
   },
   /** applyGfx(): the largest size this level may use (0 / 2 / 3). 0 drops every image at once. */
@@ -7382,6 +7422,56 @@ const OBJECT_RASTER = {
     if (q && Object.keys(OBJECT_RASTER_META).every((k) => this.imgs[q][k] && this.ready(this.imgs[q][k]))) this.imgs[q === 3 ? 2 : 3] = {};
   }
 };
+
+/** GG-OBJ-CONTRAST-01: the Arena objects stand off the painted lots -- a look only (no rule, radius, spawn, RNG or save is touched).
+ *  (T) floorDim / floorDesat: every painted Arena lot texture (PM, TG, PS, PI, GG, RM) is toned toward the night ink and partly
+ *      desaturated once, when CityFloor paints its chunk (two fills over the lot, kept in the chunk cache: nothing per frame).
+ *  (O) each object bitmap is drawn as an outlined copy: a dark outline hugging its silhouette and, outside it, a thin light rim in its
+ *      class color lifted toward white -- the class hue stays, the luminance carries it over a lot of the same color. The copies are
+ *      ready in the game's files (round 5, the owner's decision A of 2026-12-07): objects-contrast-2.js / -3.js, built by
+ *      tools/build-object-contrast.mjs from objects-raster-2.js / -3.js (the widths, the `mocno` set, live there). One copy is drawn
+ *      INSTEAD of the bitmap: 0 extra drawImage per object, nothing computed in the browser, only decoded like the bitmaps were. The
+ *      contour counts in the size (round 3-4): a copy is drawn k smaller so that it takes what the bare art took -- an edible one its
+ *      perceived size P, a locked one its longer side L.
+ *  (J) the light rim is the "you can eat this" mark: an object the player's vortex may eat now (Game.holeCanEat(), the eat gate itself,
+ *      SZAŁ included) is drawn with the `eat` copy (full rim), a locked one with the `big` copy (dark outline only).
+ *  The owner chose the strong set (`mocno`, 2026-12-04; the gentler ones tried in round 1 are in docs/CHANGELOG.md). QA only, on a
+ *  loopback server (devIsLoopback(): never on the deployed game, so no player switch exists): ?objContrast=off = everything here off
+ *  (the base look, the bitmaps themselves, for pixel comparisons with the base). */
+const OBJECT_CONTRAST = { floorDim: 0.42, floorDesat: 0.55 };
+const OBJECT_CONTRAST_ON = (() => {
+  try {
+    if (typeof location !== 'undefined' && devIsLoopback()) return new URLSearchParams(location.search).get('objContrast') !== 'off';
+  } catch (e) { /* no location: on */ }
+  return true;
+})();
+/** GG-OBJ-CONTRAST-01 round 6: a painted lot has no step shadow (CityFloor, "The lot lies a step below the sidewalk"). QA only, on a
+ *  loopback server (as ?objContrast=off): ?lotStep=on draws it again, so ?objContrast=off&lotStep=on is the base look pixel for pixel. */
+const LOT_STEP_ON_PAINTED = (() => {
+  try {
+    if (typeof location !== 'undefined' && devIsLoopback()) return new URLSearchParams(location.search).get('lotStep') === 'on';
+  } catch (e) { /* no location: off */ }
+  return false;
+})();
+const OBJECT_CONTRAST_INK = [4, 8, 14];   // the night ink of the lot toning (toned() / TONE_INK; tools/build-object-contrast.mjs reads it)
+const OBJECT_CONTRAST_SRC = { 2: OBJECT_CONTRAST_2PX, 3: OBJECT_CONTRAST_3PX };
+/** q -> kind -> { eat, big }: where a copy goes, { x, y, k, w } (no picture: get() hands one of these out each frame). */
+const OBJECT_CONTRAST_COPY = (() => {
+  const m = { 2: {}, 3: {} };
+  for (const q of [2, 3]) for (const [k, e] of Object.entries(OBJECT_CONTRAST_SRC[q])) {
+    m[q][k] = {};
+    for (const mode of ['eat', 'big']) m[q][k][mode] = { x: e[mode].x, y: e[mode].y, k: e[mode].k, w: e.w };
+  }
+  return m;
+})();
+/** Draws the object picture `bmp` (OBJECT_RASTER.get()) centred on the origin: the bitmap over its sprite square, or an outlined copy
+ *  (bmp.c) with its corner at (x, y) of the bitmap's w px square, scaled by k. One drawImage either way. */
+function drawObjectBitmap(ctx, bmp) {
+  const c = bmp.c;
+  if (!c) { ctx.drawImage(bmp.img, -bmp.half, -bmp.half, bmp.half * 2, bmp.half * 2); return; }
+  const s = bmp.half * 2 / c.w, sk = s * c.k;
+  ctx.drawImage(bmp.img, -bmp.half + c.x * s, -bmp.half + c.y * s, bmp.img.naturalWidth * sk, bmp.img.naturalHeight * sk);
+}
 
 /** GG-OBJECTS-RASTER-02 VISUAL-FIX-01: what ties a bitmap object to the ground and names its class -- the equivalent of the vector
  *  look's `K.base()` (soft contact shadow lower right and, for T2+, a thin tier ring in the class color), drawn UNDER the bitmap. The vector look's extra pool of class light is left out: it costs fill rate on the big kinds and the ring names the class.
@@ -7485,7 +7575,7 @@ function drawT1Raster(ctx, kind, color, r, bmp, t, seed) {
     ctx.drawImage(e.ground, e.gx - e.bx * gs, e.gy - e.by * gs, e.bx * 2 * gs, e.by * 2 * gs);
     ctx.globalAlpha = a;
   }
-  ctx.drawImage(bmp.img, -bmp.half, -bmp.half, bmp.half * 2, bmp.half * 2);
+  drawObjectBitmap(ctx, bmp);   // GG-OBJ-CONTRAST-01: the outlined copy (its silhouette outline); the ground ring above stays the base's own mark
 }
 
 /** Cached offscreen sprite for one object kind/color/radius (+ variant). */
@@ -7625,7 +7715,7 @@ let OBJECT_ART_LITE = false;
 function drawObjectArt(ctx, kind, color, r, t, seed, opts = {}) {
   // GG-OBJECTS-RASTER-02: an Arena object with a ready bitmap (opts.raster, gfx 1/2) -- the same idle bob / breathe and live
   // overlay as the vector look, only the picture differs.
-  const bmp = opts.raster ? OBJECT_RASTER.get(kind, r) : null;
+  const bmp = opts.raster ? OBJECT_RASTER.get(kind, r, opts.edible) : null;   // GG-OBJ-CONTRAST-01: the copy for opts.edible
   const vs = opts.raster ? OBJECT_VIEW_SCALE[kind] : null;   // GG-OBJECTS-SCALE-FIX-01: an Arena T2-T6 object is drawn bigger than r
   if (bmp) {
     const t1 = kind === 'fragment' || kind === 'kapsula';   // GG-OBJECTS-FIX-03: see OBJECT_T1
@@ -7637,7 +7727,7 @@ function drawObjectArt(ctx, kind, color, r, t, seed, opts = {}) {
     if (t1) drawT1Raster(ctx, kind, color, r, bmp, t, seed);
     else {
       drawObjectRasterBase(ctx, kind, color, r);
-      ctx.drawImage(bmp.img, -bmp.half, -bmp.half, bmp.half * 2, bmp.half * 2);
+      drawObjectBitmap(ctx, bmp);   // GG-OBJ-CONTRAST-01: the outlined copy (with the outlines on)
     }
     if (opts.live !== false) drawObjectLive(ctx, kind, color, r, t, seed, true);
     ctx.restore();
@@ -12147,7 +12237,7 @@ const CITY_ART = (() => {
   };
 
   /* ---- the chunk ---- */
-  function paintChunk(c, i, j, theme, rich) {
+  function paintChunk(c, i, j, theme, rich, contrast = false) {
     const x0 = i * P - B, y0 = j * P - B, size = P + 2 * B;
     const d = cityDistrict(i, j, theme);
     const col = cityTone(DISTRICT_COLORS[d] || '#50F0FA');
@@ -12239,6 +12329,7 @@ const CITY_ART = (() => {
     // 4. The lot: its material and one composition.
     c.save(); lot(); c.clip();
     tone = toned;
+    let painted = false;   // a painted lot texture was drawn (the 6 Arena zones), see the step shadow below
     try {
       c.fillStyle = tone(K.g); c.fillRect(lx, ly, ls, ls);
       const lotRng = new SeededRNG(cityHash(i, j, 2));
@@ -12258,6 +12349,16 @@ const CITY_ART = (() => {
         c.drawImage(pm, il * w, it * h, (1 - il - ir) * w, (1 - it - ib) * h, lx, ly, ls, ls);
       } else if (pm) c.drawImage(pm, lx, ly, ls, ls);
       else (LOTS[d] || LOTS.plac)[variant](c, lx, ly, ls, K, lotRng);
+      painted = !!pm;
+      if (pm && OBJECT_CONTRAST_ON && contrast) {
+        // GG-OBJ-CONTRAST-01 (T): the painted lot steps back from the objects -- partly desaturated (a gray 'saturation' fill keeps
+        // each pixel's luminance) and toned toward the night ink, once per chunk paint (the chunk cache keeps it; nothing per frame).
+        // The vector fallback is already toned by toned(); sidewalk, curb, roads, lamps and the district sign are outside this.
+        const oc = OBJECT_CONTRAST;
+        if (oc.floorDesat > 0) { c.globalCompositeOperation = 'saturation'; c.fillStyle = `rgba(128, 128, 128, ${oc.floorDesat})`; c.fillRect(lx, ly, ls, ls); }
+        c.globalCompositeOperation = 'source-over';
+        if (oc.floorDim > 0) { c.fillStyle = `rgba(${OBJECT_CONTRAST_INK.join(', ')}, ${oc.floorDim})`; c.fillRect(lx, ly, ls, ls); }
+      }
     } finally { tone = (v) => v; }
     const sign = !theme && citySignCells()[`${i},${j}`];
     if (sign && sign !== 'rdzen') {
@@ -12272,9 +12373,12 @@ const CITY_ART = (() => {
         });
       }
     }
-    // The lot lies a step below the sidewalk.
-    c.strokeStyle = 'rgba(0, 0, 0, 0.36)'; c.lineWidth = 12;
-    c.translate(3.5, 3.5); lot(); c.stroke();
+    // The lot lies a step below the sidewalk. GG-OBJ-CONTRAST-01 round 6: only on a vector lot (Campaign, the fallback before the texture decodes, the welcome scene); a painted round-floor tile has none, gfx 0 included (it draws the 512 texture) -- a
+    // painted lot texture carries its own edge, and this dark L band (top and left) read as a stray shadow over it.
+    if (!painted || LOT_STEP_ON_PAINTED || !(OBJECT_CONTRAST_ON && contrast)) {
+      c.strokeStyle = 'rgba(0, 0, 0, 0.36)'; c.lineWidth = 12;
+      c.translate(3.5, 3.5); lot(); c.stroke();
+    }
     c.restore();
 
     // 5. Rdzeń Miasta: the core's rings, inlaid in brass over the junction.
@@ -12313,9 +12417,11 @@ const CITY_ART = (() => {
 })();
 
 /** Paints the world rect of chunk (i, j) into `c` (already transformed to
- *  world coordinates). */
-function paintCityChunk(c, i, j, theme, rich = true) {
-  CITY_ART.paintChunk(c, i, j, theme, rich);
+ *  world coordinates). `contrast` (GG-OBJ-CONTRAST-01 r8): the round's floor
+ *  -- painted lots dimmed, no step shadow over them; passed explicitly (the
+ *  painter's `this` is CITY_ART, not the CityFloor). */
+function paintCityChunk(c, i, j, theme, rich = true, contrast = false) {
+  CITY_ART.paintChunk(c, i, j, theme, rich, contrast);
 }
 
 class CityFloor {
@@ -12326,6 +12432,7 @@ class CityFloor {
     this.renders = 0;       // chunk paints so far (QA reads this)
     this.rich = true;       // the view's quality: false on gfx 0 (plainer chunks)
     this.minimaps = new Map();
+    this.contrast = false;  // GG-OBJ-CONTRAST-01 r7: only the round's floor (Game.cityFloor) dims painted lots / drops the step shadow; SCREEN_FLOOR (welcome scene) stays the base look
   }
 
   /** Resolution steps for chunk canvases (device px per world unit). */
@@ -12345,7 +12452,7 @@ class CityFloor {
     c.translate(B - i * P, B - j * P);
     const rich = this.rich;
     if (!theme) { PM_LOT_TEX.watch(this); TG_LOT_TEX.watch(this); PS_LOT_TEX.watch(this); PI_LOT_TEX.watch(this); GG_LOT_TEX.watch(this); RM_LOT_TEX.watch(this); }
-    paintCityChunk(c, i, j, theme, rich);
+    paintCityChunk(c, i, j, theme, rich, this.contrast);
     this.renders++;
     const key = `${theme || '*'}|${i}|${j}`;
     if (old) this.pixels -= old.px;
@@ -13053,7 +13160,8 @@ class WorldObject {
   /** highlight (0..1): "you're close to being able to eat this" breathing
    *  rim, drawn only for objects near the player's eat threshold so tiny
    *  trivially-eatable objects stay visually quiet (GDD 5.4). */
-  draw(ctx, highlight) {
+  draw(ctx, highlight, edible) {
+    // GG-OBJ-CONTRAST-01: `edible` = Game.holeCanEat(player, this) (Arena render): the bitmap's outlined copy with or without its light rim.
     // While swallowed, the eater draws this object inside its vortex
     // (drawSwallowed()); out here only the part over the rim fades away.
     const scale = this.eating ? 1 - this.eatT * 0.35 : 1;
@@ -13068,12 +13176,14 @@ class WorldObject {
       ctx.globalAlpha = a;
       if (look) applySwallowLook(ctx, look);
       else { ctx.translate(this.x, this.y); ctx.scale(scale, scale); }
-      drawObjectArt(ctx, this.subtype, this.color, this.radius, performance.now() / 1000, this.swSeed || 0, { live: false, raster: true });
+      drawObjectArt(ctx, this.subtype, this.color, this.radius, performance.now() / 1000, this.swSeed || 0, { live: false, raster: true, edible });
       ctx.restore();
       return;
     }
 
-    if (highlight > 0 && !this.eating) {
+    // GG-OBJ-CONTRAST-01: a bitmap object says "edible" with its light rim, so the breathing ring stays only on the vector look
+    // (gfx 0, a bitmap not decoded yet / failed) -- one mark per object, not two.
+    if (highlight > 0 && !this.eating && (!OBJECT_CONTRAST_ON || !OBJECT_RASTER.get(this.subtype, this.radius, edible))) {
       const breathe = 0.5 + 0.5 * Math.sin(performance.now() / 260);
       ctx.save();
       ctx.globalAlpha = highlight * (0.35 + 0.35 * breathe);
@@ -13094,7 +13204,7 @@ class WorldObject {
       ctx.scale(1 - this.spawnFlash * 0.6, 1 - this.spawnFlash * 0.6);
     }
     if (this.tier === 'golden') drawGoldenRays(ctx, this.radius, performance.now() / 1000);
-    drawObjectArt(ctx, this.subtype, this.color, this.radius, performance.now() / 1000, artSeed(this.x, this.y), { raster: true });
+    drawObjectArt(ctx, this.subtype, this.color, this.radius, performance.now() / 1000, artSeed(this.x, this.y), { raster: true, edible });
     ctx.restore();
   }
 }
@@ -13900,6 +14010,7 @@ class Game {
     this.waitingBots = []; // ARENA-FIX-1: eaten rivals with no safe spot yet
     this.camera = { x: WORLD_W / 2, y: WORLD_H / 2 };
     this.cityFloor = new CityFloor(); // v12 Neon City floor (chunk cache)
+    this.cityFloor.contrast = true;
     // Golden Shot v8 game feel: floating score text, full-screen flash,
     // center banner (tier-ups, combo praise), hit-stop and Arena's
     // growth-driven camera zoom-out (1 = Campaign's fixed framing).
@@ -23153,7 +23264,10 @@ class Game {
 
     this.drawCityFloor(ctx, time);
     const vis = this.visibleByDrawOrder(this.objects);
-    for (const obj of vis) obj.draw(ctx, this.canEatHighlight(obj));
+    // GG-OBJ-CONTRAST-01 round 6: the eat tier the warm-up decodes copies for (the same sum as holeCanEat())
+    OBJECT_RASTER.eatTier = this.player ? getSizeTierIndex(this.player.radius) + (this.frenzyActive ? 1 : 0) : -1;
+    OBJECT_RASTER.frenzy = !!(this.player && this.frenzyActive);
+    for (const obj of vis) obj.draw(ctx, this.canEatHighlight(obj), this.holeCanEat(this.player, obj));   // GG-OBJ-CONTRAST-01: the player's eat gate
     vis.length = 0;
     this.drawDangerHalos(ctx);
     this.drawPreyRings(ctx);
@@ -23392,7 +23506,7 @@ class Game {
       ctx.beginPath(); ctx.arc(0, 0, r * 1.02, 0, Math.PI * 2); ctx.stroke();
       ctx.setLineDash([]);
     } else if (o instanceof WorldObject) {
-      drawObjectArt(ctx, o.subtype, o.color, o.radius, t, o.swSeed || 0, { live: false, raster: true });
+      drawObjectArt(ctx, o.subtype, o.color, o.radius, t, o.swSeed || 0, { live: false, raster: true, edible: this.player ? this.holeCanEat(this.player, o) : true });
     } else {
       const art = o.artKind();
       if (art) drawObjectArt(ctx, art, SIZE_TIER_COLORS[o.stats.minTier], o.radius, t, artSeed(o.x, o.y), { live: false, variant: o.glyph === 'konwoj' ? 'konwoj' : undefined });
