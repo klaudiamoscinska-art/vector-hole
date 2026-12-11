@@ -7307,7 +7307,8 @@ let OBJECT_SPRITE_DPR = 1;
 /** GG-OBJECTS-RASTER-02: the 21 approved Arena object sprites (T1-T6) as WebP bitmaps, a look only.
  *  Used for a WorldObject (Arena) when the quality level has them: gfx 2 = 3 px per world unit, gfx 1 = 2 px,
  *  gfx 0 (and any kind with no bitmap, an image still decoding or one that failed) = the vector look, exactly as before.
- *  Campaign, menus and the welcome scene never pass `raster`, so they keep the vector art. A bitmap is the whole
+ *  Menus and the welcome scene never pass `raster`, so they keep the vector art; a Campaign object of one of the 21 kinds passes it with
+ *  `campaign` (GG-ROAD-CAMPAIGN-RASTER-01: same bitmap, drawn at its old vector size, see drawObjectArt()). A bitmap is the whole
  *  sprite canvas of the vector look (2*ceil(1.5 r + 6) world units square, centre = the object's centre) and is drawn
  *  straight from its Image (no extra canvas). Radius, hitbox, mass, spawn and RNG are not touched. */
 const OBJECT_RASTER_SRC = { 2: OBJECT_RASTER_2PX, 3: OBJECT_RASTER_3PX };
@@ -7635,7 +7636,7 @@ function getObjectSprite(kind, color, r, variant) {
  *  Size alone cannot say "locked" (REVIEW-01: eating is a tier gate, so at the threshold a locked and an eatable object look the same):
  *  a locked object near the vortex says so with a tier badge (Game.drawLockBadges()), an eatable one keeps the can-eat ring.
  *  (Variant A, P = 0.88 of the vortex at unlock, needed x1.21-2.0: pictures far past the hitbox and +38 % frame time in dense phone scenes.)
- *  T1 (fragment, kapsula: eatable from the first frame), the golden core, the portal, Campaign, menus and the welcome scene are not in it
+ *  T1 (fragment, kapsula: eatable from the first frame), the golden core, the portal, Campaign (its bitmaps: campaignRasterScale()), menus and the welcome scene are not in it
  *  (scale 1). The picture grows about the object's centre = the centre of its hitbox; the ground base (shadow + tier ring) grows with it.
  *  spawnViewBox() uses the bitmap factor, so no picture spawns over another. */
 const OBJECT_VIEW_SCALE = {
@@ -7663,6 +7664,22 @@ const OBJECT_VIEW_SCALE = {
 function objectViewScale(kind) {
   const v = OBJECT_VIEW_SCALE[kind];
   return v ? v[0] : 1;
+}
+/** GG-ROAD-CAMPAIGN-RASTER-01: how big a Campaign entity's bitmap is drawn -- the size its vector look has always had there (Campaign
+ *  has no OBJECT_VIEW_SCALE). Start: vs[0] / vs[1] (the ratio that gives both Arena looks the same perceived size P); then, per kind,
+ *  [eat copy (and the bare bitmap with ?objContrast=off), big copy] corrections measured so that P of the drawn copy equals P of the
+ *  base's vector look (`node qa/roadcamp1.mjs --base=DIR --derive`; the T1 bitmaps and some copies are not P-matched to the vector
+ *  look in the Arena either). A look only: radius, hitbox, eat gates and the layout are not touched. */
+const CAMPAIGN_RASTER_FIT = {
+  fragment: [0.92, 0.87], kapsula: [0.83, 0.8], samochod: [0.98, 0.95], lawka: [1, 0.93], kiosk: [0.99, 0.96], skrzynia: [1, 0.96],
+  latarnia: [0.96, 0.88], drzewo: [1.01, 0.94], znacznik: [0.99, 0.94], wezel: [1.01, 0.95], pylon: [1.03, 0.98], pawilon: [0.99, 0.97],
+  billboard: [1.07, 1.04], magazyn: [1, 0.97], autobus: [1, 0.98], tramwaj: [0.99, 0.96], ciezarowka: [1.01, 0.99], wiezowiec: [1, 0.96],
+  maszt: [0.99, 0.96], kopula: [1, 0.97]
+};
+function campaignRasterScale(kind, bmp) {
+  const v = OBJECT_VIEW_SCALE[kind], f = CAMPAIGN_RASTER_FIT[kind];
+  const big = !!(bmp.c && OBJECT_CONTRAST_COPY[2][kind] && bmp.c !== OBJECT_CONTRAST_COPY[2][kind].eat && bmp.c !== OBJECT_CONTRAST_COPY[3][kind].eat);
+  return (v ? v[0] / v[1] : 1) * (f ? f[big ? 1 : 0] : 1);
 }
 
 /** GG-OBJECTS-SCALE-FIX-01 (variant C): the "locked" signal. A locked Arena object (Game.holeCanEat() false -- the real eat gate, SZAŁ's
@@ -7724,12 +7741,14 @@ let OBJECT_ART_LITE = false;
 function drawObjectArt(ctx, kind, color, r, t, seed, opts = {}) {
   // GG-OBJECTS-RASTER-02: an Arena object with a ready bitmap (opts.raster, gfx 1/2) -- the same idle bob / breathe and live
   // overlay as the vector look, only the picture differs.
+  // GG-ROAD-CAMPAIGN-RASTER-01: a Campaign object (opts.campaign, with opts.raster) of one of the 21 kinds draws the same bitmap / outlined
+  // copy, at the size its vector look has always had there (campaignRasterScale()); the vector fallback stays at scale 1.
   const bmp = opts.raster ? OBJECT_RASTER.get(kind, r, opts.edible) : null;   // GG-OBJ-CONTRAST-01: the copy for opts.edible
   const vs = opts.raster ? OBJECT_VIEW_SCALE[kind] : null;   // GG-OBJECTS-SCALE-FIX-01: an Arena T2-T6 object is drawn bigger than r
   if (bmp) {
     const t1 = kind === 'fragment' || kind === 'kapsula';   // GG-OBJECTS-FIX-03: see OBJECT_T1
     const bob = Math.sin(t * 2.2 + seed) * Math.min(2, r * 0.08);
-    const breathe = (1 + Math.sin(t * 3 + seed * 1.7) * (t1 ? T1_BREATHE : 0.03)) * (vs ? vs[0] : 1);
+    const breathe = (1 + Math.sin(t * 3 + seed * 1.7) * (t1 ? T1_BREATHE : 0.03)) * (opts.campaign ? campaignRasterScale(kind, bmp) : vs ? vs[0] : 1);
     ctx.save();
     ctx.translate(0, bob);
     ctx.scale(breathe, breathe);
@@ -7742,13 +7761,14 @@ function drawObjectArt(ctx, kind, color, r, t, seed, opts = {}) {
     ctx.restore();
     return;
   }
+  const vv = vs && !opts.campaign ? vs[1] : 1;   // the vector look: Arena at its view scale, Campaign at 1 (as before)
   if (OBJECT_ART_LITE && opts.live !== false) {
-    const s = getObjectSprite(kind, color, r, opts.variant), h = s.half * (vs ? vs[1] : 1);
+    const s = getObjectSprite(kind, color, r, opts.variant), h = s.half * vv;
     ctx.drawImage(s.canvas, -h, -h, h * 2, h * 2);
     return;
   }
   const bob = Math.sin(t * 2.2 + seed) * Math.min(2, r * 0.08);
-  const breathe = (1 + Math.sin(t * 3 + seed * 1.7) * 0.03) * (vs ? vs[1] : 1);
+  const breathe = (1 + Math.sin(t * 3 + seed * 1.7) * 0.03) * vv;
   ctx.save();
   ctx.translate(0, bob);
   // GG-OBJECTS-02: no idle rocking -- every look keeps the one orientation
@@ -13335,6 +13355,12 @@ class CampaignEntity {
     }
   }
 
+  /** GG-ROAD-CAMPAIGN-RASTER-01: true when this entity is drawn with the Arena's bitmap (OBJECT_RASTER, one of the 21 kinds): its art
+   *  kind is the Arena object itself (artKind() names it) -- a landmark (the mission's boss / special landmark, LANDMARK_ART) and the
+   *  convoy variant keep their vector look; any other kind without a bitmap (mission glyphs, Mostek, Lustro, the golden byte) gets null
+   *  from OBJECT_RASTER.get() and stays vector too. A look only: radius, hitbox and rules are not touched. */
+  get usesRaster() { return this.type !== 'landmark' && this.glyph !== 'konwoj'; }
+
   /** v20: a pad/portal is ready unless it is recharging after a use. */
   get isGateOpen() { return this.passCooldown <= 0; }
 
@@ -13360,7 +13386,9 @@ class CampaignEntity {
     if (hole) { this.eater = hole; beginSwallow(this, hole); }
   }
 
-  draw(ctx, isGoal) {
+  /** `edible` (GG-ROAD-CAMPAIGN-RASTER-01, renderCampaign()): the player's tier may eat it now -- a bitmap object then draws its
+   *  outlined copy with the light rim (as in the Arena), otherwise the dark outline only. */
+  draw(ctx, isGoal, edible = false) {
     if (!this.live || this.consumed) return;
     if (this.eating && this.eater) {
       const a = swallowOutsideAlpha(this.eatT);
@@ -13371,7 +13399,7 @@ class CampaignEntity {
       ctx.globalAlpha = a;
       applySwallowLook(ctx, look);
       const art = this.artKind();
-      if (art) drawObjectArt(ctx, art, SIZE_TIER_COLORS[this.stats.minTier], this.radius, performance.now() / 1000, artSeed(this.x, this.y), { live: false, variant: this.glyph === 'konwoj' ? 'konwoj' : undefined });
+      if (art) drawObjectArt(ctx, art, SIZE_TIER_COLORS[this.stats.minTier], this.radius, performance.now() / 1000, artSeed(this.x, this.y), { live: false, variant: this.glyph === 'konwoj' ? 'konwoj' : undefined, raster: this.usesRaster, campaign: true, edible: true });
       ctx.restore();
       return;
     }
@@ -13416,7 +13444,7 @@ class CampaignEntity {
       if (this.glyph === 'mostek' && !this.mostekPowered) ctx.globalAlpha *= 0.55;
       if (locked) ctx.globalAlpha *= 0.45;
       drawObjectArt(ctx, art, color, r, performance.now() / 1000, artSeed(this.x, this.y),
-        { live: !inactive && !locked, variant: this.glyph === 'konwoj' ? 'konwoj' : undefined });
+        { live: !inactive && !locked, variant: this.glyph === 'konwoj' ? 'konwoj' : undefined, raster: this.usesRaster, campaign: true, edible: edible && !inactive && !locked });
       if (this.type === 'landmark' && LANDMARK_SIGNS[this.landmarkId]) drawLandmarkSign(ctx, LANDMARK_SIGNS[this.landmarkId], r, color);
       if (locked) {
         ctx.globalAlpha = 1;
@@ -20304,6 +20332,7 @@ class Game {
   renderCampaign(time) {
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    OBJECT_RASTER.fit(this.zoom * this.dpr);   // GG-ROAD-CAMPAIGN-RASTER-01: Campaign draws the Arena's object bitmaps too (as render())
     if (!this.floorCoversView()) {
       ctx.fillStyle = '#000';
       ctx.fillRect(0, 0, this.width, this.height);
@@ -20322,11 +20351,15 @@ class Game {
     const playerTier = this.campaignTierIndex(this.campaignPlayerTier().id);
     const goalGlyph = this.mission ? this.mission.goalGlyph : null;
     const vis = this.visibleByDrawOrder(this.campaignEntities);
+    // GG-ROAD-CAMPAIGN-RASTER-01: the warm-up decodes the copy this tier draws (Campaign tiers count from 1, the bitmaps' eat tier from 0)
+    OBJECT_RASTER.eatTier = playerTier - 1;
+    OBJECT_RASTER.frenzy = false;
     for (const e of vis) {
       // The goal ring only marks goal objects the hole can eat right now --
       // a ring around a still-too-big object read as "eat this" (QA).
-      const isGoal = goalTypes.has(e.type) && (!goalGlyph || e.glyph === goalGlyph) && playerTier >= e.stats?.minTier;
-      e.draw(ctx, isGoal);
+      const canEat = playerTier >= e.stats?.minTier;   // the eat gate of handleCampaignEating()
+      const isGoal = goalTypes.has(e.type) && (!goalGlyph || e.glyph === goalGlyph) && canEat;
+      e.draw(ctx, isGoal, canEat);
     }
     vis.length = 0;
     this.drawScannerTarget(ctx);
@@ -23552,7 +23585,7 @@ class Game {
       drawObjectArt(ctx, o.subtype, o.color, o.radius, t, o.swSeed || 0, { live: false, raster: true, edible: this.player ? this.holeCanEat(this.player, o) : true });
     } else {
       const art = o.artKind();
-      if (art) drawObjectArt(ctx, art, SIZE_TIER_COLORS[o.stats.minTier], o.radius, t, artSeed(o.x, o.y), { live: false, variant: o.glyph === 'konwoj' ? 'konwoj' : undefined });
+      if (art) drawObjectArt(ctx, art, SIZE_TIER_COLORS[o.stats.minTier], o.radius, t, artSeed(o.x, o.y), { live: false, variant: o.glyph === 'konwoj' ? 'konwoj' : undefined, raster: o.usesRaster, campaign: true, edible: true });
     }
   }
 
