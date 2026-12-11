@@ -157,7 +157,8 @@ export async function run(url, baseUrl, pack) {
   // GG-OBJ-CONTRAST-01: the candidate runs with ?objContrast=off (loopback QA switch: no lot toning, no outlines -- the base look),
   // because the toned lots differ from the base on purpose in every Arena frame; with it off, any other change to the object drawing
   // (fallback, gfx 0, the first paint) still shows. The contrast itself is checked by qa/objcontrast1.mjs (OFF / frames).
-  const OFF = url + '?objContrast=off';
+  // Round 6: a painted lot lost its step shadow (independent of the contrast), so &lotStep=on (loopback QA switch) draws it back here.
+  const OFF = url + '?objContrast=off&lotStep=on';
   const brokenAfter = await frames(OFF, { init: LAYOUT_OFF + BREAK }), brokenBase = await frames(baseUrl, { init: LAYOUT_OFF + BREAK });
   const g0Base = await frames(baseUrl, { gfx: 0, wait: 300, init: LAYOUT_OFF }), g0After = await frames(OFF, { gfx: 0, wait: 300, init: LAYOUT_OFF });
   const imBase = await frames(baseUrl, { immediate: true, init: LAYOUT_OFF }), imAfter = await frames(OFF, { immediate: true, init: LAYOUT_OFF });
@@ -195,7 +196,8 @@ export async function run(url, baseUrl, pack) {
     // a dense screen (>= 2.1 device px per world unit): 3 px, the 2 px image of a kind stays in use until its 3 px image is decoded
     gm.zoom = 2.5 / gm.dpr;                              // the frames below measure this density too (Game.render calls fit())
     R.fit(2.5);
-    const fallback = ['samochod', 'fragment', 'kopula'].every((k) => !!R.get(k, { samochod: 34, fragment: 7, kopula: 100 }[k]));
+    // GG-OBJ-CONTRAST-01 round 6: only the outlined copy drawn is decoded (R.want(): the one the player's eat tier draws), so ask for that one
+    const fallback = ['samochod', 'fragment', 'kopula'].every((k) => !!R.get(k, { samochod: 34, fragment: 7, kopula: 100 }[k], R.want ? R.want(k) === 'eat' : undefined));
     const dense1 = { q: R.q, held2: held(2), held3: held(3) };
     await sleep(2200);
     for (let k = 0; k < 6; k++) gm.render(k / 60);
