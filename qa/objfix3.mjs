@@ -306,8 +306,8 @@ const SHARP = async ({ cases, R_OF, pngs, man }) => {
     for (const kind of ['fragment', 'kapsula']) {
       const r = R_OF[kind];
       R.setMax(0); R.setMax(c.max); R.fit(c.D); R.fit(c.D);
-      let bmp = R.get(kind, r);
-      for (let k = 0; k < 100 && !bmp; k++) { await new Promise(res => setTimeout(res, 30)); bmp = R.get(kind, r); }
+      let bmp = R.get(kind, r, true);
+      for (let k = 0; k < 100 && !bmp; k++) { await new Promise(res => setTimeout(res, 30)); bmp = R.get(kind, r, true); }
       const q = R.q, half = bmp.half, S = Math.ceil(2 * half * c.D) + 4;
       // the package's placement in the q px canvas (tools/build-object-raster.mjs), in world units
       const [nw, nh] = man[kind], Dq = 2 * Math.ceil(1.5 * r + 6) * q, s = Math.min(2.1 * r * q / nw, 2.48 * r * q / nh);
@@ -341,7 +341,7 @@ const SHARP = async ({ cases, R_OF, pngs, man }) => {
 const PULSE = async ({ D, floors }) => {
   const m = await import(document.querySelector('script[type="module"][src]').src);
   const R = m.__qaRaster; R.setMax(0); R.setMax(3); R.fit(D); R.fit(D);
-  for (const k of ['fragment', 'kapsula']) R.get(k, k === 'fragment' ? 7 : 10);
+  for (const k of ["fragment", "kapsula"]) R.get(k, k === "fragment" ? 7 : 10, true);
   await new Promise(res => setTimeout(res, 800));
   const out = {};
   for (const [kind, r] of [['fragment', 7], ['kapsula', 10]]) for (const [fname, fc] of Object.entries(floors)) {
@@ -389,7 +389,8 @@ const RING = async () => {
     const px = Math.round(g.dpr * (g.width / 2 + g.zoom * (o.x - g.camera.x))), py = Math.round(g.dpr * (g.height / 2 + g.zoom * (o.y - g.camera.y)));
     const patch = new ImageData(S, S);
     for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const si = ((py - half + y) * c.width + (px - half + x)) * 4, di = (y * S + x) * 4; for (let k = 0; k < 4; k++) patch.data[di + k] = floor.data[si + k]; }
-    const bmp = m.__qaRaster.get(o.subtype, r);
+    let bmp = m.__qaRaster.get(o.subtype, r, true);
+    for (let w = 0; w < 100 && !bmp; w++) { await new Promise(res => setTimeout(res, 30)); bmp = m.__qaRaster.get(o.subtype, r, true); }   // r7: the copy drawn (T1 is always edible), waited for
     const amp = m.__qaT1Amp || 0.03;   // the breathe of a T1 in that build (base: every object's 3 %)
     // GG-OBJ-CONTRAST-01 (round 5): with the outlines on the picture is an outlined copy (bmp.c: its corner and scale, as drawObjectBitmap()
     // draws it) -- the mask is that copy, so the ring is counted outside the object's contour, not just outside the bare art
@@ -425,7 +426,7 @@ const OTHERS = async () => {
   const out = {};
   for (const [q, D] of [[2, 1.4], [3, 2.4]]) {
     R.setMax(0); R.setMax(3); R.fit(D); R.fit(D);
-    for (const k of Object.keys(KR)) R.get(k, KR[k]);
+    for (const k of Object.keys(KR)) R.get(k, KR[k], true);
     await new Promise(res => setTimeout(res, 1500));
     let all = '';
     for (const [k, r] of Object.entries(KR)) for (const t of [0, 0.7, 2.3]) {
@@ -537,11 +538,11 @@ export async function t1Checks(expUrl, expBaseUrl, pack, baseRoot) {
   const FB = async () => {
     const m = await import(document.querySelector('script[type="module"][src]').src);
     const R = m.__qaRaster; R.setMax(0); R.setMax(3); R.fit(2.2);
-    for (const k of ['fragment', 'kapsula']) R.get(k, k === 'fragment' ? 7 : 10);
+    for (const k of ["fragment", "kapsula"]) R.get(k, k === "fragment" ? 7 : 10, true);
     await new Promise(res => setTimeout(res, 600));
     const fnv = (d) => { let a = 0x811c9dc5; for (let i = 0; i < d.length; i++) a = Math.imul(a ^ d[i], 16777619); return (a >>> 0).toString(16); };
     const h = (k, r, raster) => { const cv = document.createElement('canvas'); cv.width = cv.height = 80; const c = cv.getContext('2d'); c.setTransform(2.2, 0, 0, 2.2, 40, 40); m.__qaDraw(c, k, '#50F0FA', r, 0.8, 0.3, { raster }); return fnv(c.getImageData(0, 0, 80, 80).data); };
-    return { frag: [h('fragment', 7, true), h('fragment', 7, false)], kap: [h('kapsula', 10, true), h('kapsula', 10, false)], got: !!R.get('fragment', 7) };
+    return { frag: [h('fragment', 7, true), h('fragment', 7, false)], kap: [h('kapsula', 10, true), h('kapsula', 10, false)], got: !!R.get("fragment", 7, true) };
   };
   const fC = await inExp(expUrl, FB, null, { init: BREAK }), fB = await inExp(expBaseUrl, FB, null, { init: BREAK });
   results.push(report('FX-T5 fallback: with the bitmaps undecodable a T1 draws its vector look (raster on == raster off == the base)', !fC.r.got && fC.r.frag[0] === fC.r.frag[1] && fC.r.kap[0] === fC.r.kap[1] && JSON.stringify(fC.r) === JSON.stringify(fB.r), `${JSON.stringify(fC.r)} vs base ${JSON.stringify(fB.r)}`));

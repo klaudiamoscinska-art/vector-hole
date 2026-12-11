@@ -7357,7 +7357,9 @@ const OBJECT_RASTER = {
     }
     const oq = q === 3 ? 2 : 3, o = this.imgs[oq][kind];
     const pick = (e, m, qq) => e && this.ready(e[m]) ? { img: e[m], half: meta.half * pr, c: OBJECT_CONTRAST_COPY[qq][kind][m] } : null;
-    return pick(im, mode, q) || pick(o, mode, oq) || (edible ? pick(im, 'big', q) || pick(o, 'big', oq) : null);
+    // the copy asked for, else the other one if ready (a locked object whose 'big' is still decoding draws the ready 'eat', not the vector)
+    const alt = edible ? 'big' : 'eat';
+    return pick(im, mode, q) || pick(o, mode, oq) || pick(im, alt, q) || pick(o, alt, oq);
   },
   /** The copy the player's eat tier draws for this kind (warm-up). */
   want(kind) { return this.eatTier >= OBJECT_RASTER_META[kind].eatTier ? 'eat' : 'big'; },
@@ -12339,7 +12341,7 @@ const CITY_ART = (() => {
       } else if (pm) c.drawImage(pm, lx, ly, ls, ls);
       else (LOTS[d] || LOTS.plac)[variant](c, lx, ly, ls, K, lotRng);
       painted = !!pm;
-      if (pm && OBJECT_CONTRAST_ON) {
+      if (pm && OBJECT_CONTRAST_ON && this.contrast) {
         // GG-OBJ-CONTRAST-01 (T): the painted lot steps back from the objects -- partly desaturated (a gray 'saturation' fill keeps
         // each pixel's luminance) and toned toward the night ink, once per chunk paint (the chunk cache keeps it; nothing per frame).
         // The vector fallback is already toned by toned(); sidewalk, curb, roads, lamps and the district sign are outside this.
@@ -12364,7 +12366,7 @@ const CITY_ART = (() => {
     }
     // The lot lies a step below the sidewalk. GG-OBJ-CONTRAST-01 round 6: only on a vector lot (Campaign, the fallback, gfx 0) -- a
     // painted lot texture carries its own edge, and this dark L band (top and left) read as a stray shadow over it.
-    if (!painted || LOT_STEP_ON_PAINTED) {
+    if (!painted || LOT_STEP_ON_PAINTED || !(OBJECT_CONTRAST_ON && this.contrast)) {
       c.strokeStyle = 'rgba(0, 0, 0, 0.36)'; c.lineWidth = 12;
       c.translate(3.5, 3.5); lot(); c.stroke();
     }
@@ -12419,6 +12421,7 @@ class CityFloor {
     this.renders = 0;       // chunk paints so far (QA reads this)
     this.rich = true;       // the view's quality: false on gfx 0 (plainer chunks)
     this.minimaps = new Map();
+    this.contrast = false;  // GG-OBJ-CONTRAST-01 r7: only the round's floor (Game.cityFloor) dims painted lots / drops the step shadow; SCREEN_FLOOR (welcome scene) stays the base look
   }
 
   /** Resolution steps for chunk canvases (device px per world unit). */
@@ -13996,6 +13999,7 @@ class Game {
     this.waitingBots = []; // ARENA-FIX-1: eaten rivals with no safe spot yet
     this.camera = { x: WORLD_W / 2, y: WORLD_H / 2 };
     this.cityFloor = new CityFloor(); // v12 Neon City floor (chunk cache)
+    this.cityFloor.contrast = true;
     // Golden Shot v8 game feel: floating score text, full-screen flash,
     // center banner (tier-ups, combo praise), hit-stop and Arena's
     // growth-driven camera zoom-out (1 = Campaign's fixed framing).

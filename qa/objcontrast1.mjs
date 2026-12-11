@@ -181,6 +181,27 @@ async function measure(page) {
 /** The pictures a round decodes at 2 px and 3 px (real clock): the candidate's outlined copies -- first one per kind (the locked `big`
  *  copy only: round 6 decodes only the copy drawn), then both -- against the bitmaps the base decodes (each its whole sprite canvas, RGBA); how many plain bitmaps the candidate decoded (0 with the outlines on), whether every
  *  copy's half size is the game's own. */
+/** Round 7: the welcome scene's floor (SCREEN_FLOOR, the menu / first-run hub) is not a round's floor -- it must stay the base look.
+ *  Draws it over an Arena district (painted lots), the chunks repainted until two draws agree, and hashes the pixels. */
+async function welcomeFloorHash(url) {
+  const g = await session(url, 'pc', '');
+  try {
+    return await g.page.evaluate(async () => {
+      const m = await import(document.querySelector('script[type="module"][src]').src);
+      const F = m.SCREEN_FLOOR, cv = document.createElement('canvas'); cv.width = 640; cv.height = 400;
+      const c = cv.getContext('2d'), hash = () => { const d = c.getImageData(0, 0, 640, 400).data; let a = 0x811c9dc5; for (let i = 0; i < d.length; i++) a = Math.imul(a ^ d[i], 16777619); return (a >>> 0).toString(16); };
+      let prev = '', cur = '', same = 0;
+      for (let i = 0; i < 40 && same < 3; i++) {
+        await new Promise(res => setTimeout(res, 150));
+        F.clearChunks(); c.clearRect(0, 0, 640, 400);
+        F.draw(c, { cx: 1600, cy: 1600, hw: 320, hh: 200, zoom: 1, dpr: 1, gfx: 1 }, null);
+        cur = hash(); same = cur === prev ? same + 1 : 0; prev = cur;
+      }
+      return same >= 3 ? cur : 'unstable:' + cur;
+    });
+  } finally { await g.browser.close(); }
+}
+
 async function memory(page) {
   return page.evaluate(async (ORDER) => {
     const m = await import(document.querySelector('script[type="module"][src]').src);
@@ -405,6 +426,7 @@ export async function run({ base, shots = SHOT_SET, sectors = Object.keys(SECTOR
   try {
     await shoot(bs.url, 'base', '', shots, sectors, metrics);
     await shoot(cs.url, 'kandydat', '', shots, sectors, metrics);
+    metrics.welcome = { base: await welcomeFloorHash(bs.url), cand: await welcomeFloorHash(cs.url) };   // round 7
     if (doOff) {
       await shoot(cs.url, 'off', '?objContrast=off&lotStep=on', ['pc-small'], sectors, metrics);
       await shoot(cs.url, 'bezcienia', '?objContrast=off', ['pc-small'], sectors, metrics);   // round 6: the painted lots' step shadow gone
@@ -424,7 +446,6 @@ export async function run({ base, shots = SHOT_SET, sectors = Object.keys(SECTOR
     if (doPop) { metrics.popinBase = await popin(bs.url); metrics.popin = await popin(cs.url); }
   } finally { bs.server.close(); cs.server.close(); }
   if (doSheets) metrics.sheets = await sheets(shots, sectors);
-  if (doOff && doSheets) metrics.stepSheet = await stepSheet(sectors);
   fs.writeFileSync(path.join(DIR, 'metrics.json'), JSON.stringify(metrics, null, 1));
   const medOf = (a) => { const s = a.filter(v => v != null).sort((x, y) => x - y); return s.length ? s[s.length >> 1] : null; };
   const rowsOut = [];
@@ -442,12 +463,15 @@ export async function run({ base, shots = SHOT_SET, sectors = Object.keys(SECTOR
   const cand = all.filter(([k]) => k.startsWith('kandydat|')), bas = all.filter(([k]) => k.startsWith('base|'));
   const mE = medOf(cand.map(([, s]) => s.edgeEdible)), bE = medOf(bas.map(([, s]) => s.edgeEdible));
   results.push(report(`objcontrast1: candidate edible edge contrast above the base (median ${mE} vs ${bE})`, mE > bE, `${mE} vs ${bE}`));
+  {
+    const wb = metrics.welcome.base, wc = metrics.welcome.cand;
+    results.push(report('objcontrast1 WELCOME (round 7): the welcome scene / menu floor (SCREEN_FLOOR) is pixel-identical to the base -- the contrast touches only the round\'s floor', !wb.startsWith('unstable') && wb === wc, `base ${wb} · candidate ${wc}`));
+  }
   if (doOff) {
     const offs = all.filter(([k]) => k.startsWith('off|')), bad = offs.filter(([k, s]) => { const b = metrics.scenes[k.replace(/^off/, 'base')]; return !b || b.hash !== s.hash; });
     results.push(report('objcontrast1 OFF: with ?objContrast=off&lotStep=on the candidate draws every staged PC frame pixel-identical to the base (nothing but the contrast and the painted lots\' step shadow changed)', offs.length > 0 && !bad.length, bad.map(([k]) => k).join('; ') || `${offs.length} frames equal`));
     const st = all.filter(([k]) => k.startsWith('bezcienia|')), same = st.filter(([k, s]) => { const b = metrics.scenes[k.replace(/^bezcienia/, 'base')]; return !b || b.hash === s.hash; });
-    const sh = metrics.stepSheet;
-    results.push(report('objcontrast1 STEP: with ?objContrast=off alone every staged PC frame differs from the base (the painted lots lost their step shadow, round 6; OFF above proves it is the only change) and the before/after sheet is under 5 MB', st.length > 0 && !same.length && (!sh || sh.under5MB), `${st.length - same.length}/${st.length} frames differ${same.length ? ' -- same: ' + same.map(([k]) => k).join('; ') : ''}${sh ? ` · ${sh.file} ${sh.bytes} B` : ''}`));
+    results.push(report('objcontrast1 STEP (round 7): with ?objContrast=off alone the candidate draws every staged PC frame pixel-identical to the base too (the lots\' step shadow went with the contrast, so ?lotStep=on is redundant)', st.length > 0 && !st.filter(([k, s]) => { const b = metrics.scenes[k.replace(/^bezcienia/, 'base')]; return !b || b.hash !== s.hash; }).length, `${st.length} frames`));
   } else results.push(report('objcontrast1 OFF', true, 'NOT RUN: --nooff'));
   if (doMem) {
     const k = metrics.memory.kandydat || {}, ok = ['q2', 'q3'].every(q => k[q] && k[q].oneReady && k[q].oneCopies === 21 && k[q].oneEat === 0 && k[q].allReady && k[q].copies === 42 && k[q].plainBitmaps === 0 && k[q].netMB < 0 && k[q].halfOk);
