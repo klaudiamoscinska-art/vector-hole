@@ -181,8 +181,9 @@ async function measure(page) {
 }
 
 /** Rounds 7-8: the welcome scene's floor (SCREEN_FLOOR, the menu / first-run hub) is not a round's floor -- it must stay the base look.
- *  Draws a 640x400 view of it over an Arena district (world 1600, 1600: painted lots), the chunks repainted every 150 ms until three
- *  draws in a row agree (the lot textures decoded), and returns the FNV-1a hash of the pixels ('unstable:<hash>' if they never agree).
+ *  Draws a 640x400 view of it over an Arena district (world 1600, 1600: painted lots), the chunks repainted every 150 ms (at least 12 times) until
+ *  three draws in a row agree (the lot textures decoded), and returns the FNV-1a hash of the pixels ('unstable:<hash>' if they never agree,
+ *  'blank:<hash>' if the floor does not cover >= 95 % of the frame -- round 8: r7's hash was of an empty canvas).
  *  `contrast` true = the positive control: the same scene with SCREEN_FLOOR.contrast forced on (the round's toning) -- on the candidate it
  *  must differ from the base, which proves the frame holds painted, decoded lots (the base has no such flag: there it changes nothing). */
 async function welcomeFloorHash(url, contrast = false) {
@@ -195,13 +196,19 @@ async function welcomeFloorHash(url, contrast = false) {
       if (contrast) F.contrast = true;
       const c = cv.getContext('2d'), hash = () => { const d = c.getImageData(0, 0, 640, 400).data; let a = 0x811c9dc5; for (let i = 0; i < d.length; i++) a = Math.imul(a ^ d[i], 16777619); return (a >>> 0).toString(16); };
       let prev = '', cur = '', same = 0;
-      for (let i = 0; i < 40 && same < 3; i++) {
+      for (let i = 0; i < 40 && (same < 3 || i < 12); i++) {   // at least 12 draws (~1.8 s: the lot textures decode first)
         await new Promise(res => setTimeout(res, 150));
-        F.clearChunks(); c.clearRect(0, 0, 640, 400);
+        // draw() paints in world coordinates: the canvas is moved onto the view (r7 drew with no transform -- the chunks landed
+        // outside the canvas and the hash was of an empty frame; round 8)
+        F.clearChunks(); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, 640, 400); c.setTransform(1, 0, 0, 1, 320 - 1600, 200 - 1600);
         F.draw(c, { cx: 1600, cy: 1600, hw: 320, hh: 200, zoom: 1, dpr: 1, gfx: 1 }, null);
+        c.setTransform(1, 0, 0, 1, 0, 0);
         cur = hash(); same = cur === prev ? same + 1 : 0; prev = cur;
       }
       F.contrast = was; F.clearChunks();
+      const d = c.getImageData(0, 0, 640, 400).data; let opaque = 0;
+      for (let i = 3; i < d.length; i += 4) if (d[i] === 255) opaque++;
+      if (opaque < 640 * 400 * 0.95) return 'blank:' + cur;   // the floor must cover the frame
       return same >= 3 ? cur : 'unstable:' + cur;
     }, contrast);
   } finally { await g.browser.close(); }
@@ -438,7 +445,7 @@ export async function run({ base, shots = SHOT_SET, sectors = Object.keys(SECTOR
       notBelow.map(([k, s, b]) => `${k}: ${s.floorLuma}/${s.floorChroma} vs ${b ? b.floorLuma + '/' + b.floorChroma : 'no base'}`).join('; ') || `luma median ${medOf(pairs.map(([, s]) => s.floorLuma))} vs ${medOf(pairs.map(([, , b]) => b.floorLuma))}, chroma ${medOf(pairs.map(([, s]) => s.floorChroma))} vs ${medOf(pairs.map(([, , b]) => b.floorChroma))}`));
   }
   {
-    const wb = metrics.welcome.base, wc = metrics.welcome.cand, wx = metrics.welcome.candContrast, stable = (h) => !h.startsWith('unstable');
+    const wb = metrics.welcome.base, wc = metrics.welcome.cand, wx = metrics.welcome.candContrast, stable = (h) => !/^(unstable|blank):/.test(h);
     results.push(report('objcontrast1 WELCOME (round 7): the welcome scene / menu floor (SCREEN_FLOOR) is pixel-identical to the base -- the contrast touches only the round\'s floor', stable(wb) && stable(wc) && wb === wc, `base ${wb} · candidate ${wc}`));
     results.push(report('objcontrast1 WELCOME+ (round 8, positive control): the same scene with the contrast forced on differs from the base (painted, decoded lots are in the frame)', stable(wb) && stable(wx) && wx !== wb, `base ${wb} · candidate with contrast ${wx}`));
   }
