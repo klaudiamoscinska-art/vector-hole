@@ -2,7 +2,7 @@
 // bitmaps, made once here instead of in the player's browser (the owner, 2026-12-07: decision A). Dev-only (needs the Playwright install
 // the qa/ suites use); not shipped. Its input is the shipped objects-raster-2.js / -3.js (no ChatGPT package), so it is its own tool and
 // not a mode of tools/build-object-raster.mjs (that one always reads the package: --pack is required there).
-//   node tools/build-object-contrast.mjs [--check] [--quality=lossless|0.92|...] [--out=DIR [--only=fragment,kapsula]]
+//   node tools/build-object-contrast.mjs [--check] [--quality=lossless|0.92|...] [--lossy=0.85] [--out=DIR [--only=fragment,kapsula]]
 // For every kind and set (2 px, 3 px) two copies: `eat` (dark contour + the light rim in the class color: the object can be eaten now) and
 // `big` (the dark contour only: too big yet). The algorithm is the one the game ran in round 4 (objectContrastWork(), game.js @ 9447da9),
 // whole: the silhouette (alpha >= 110), its exact distance field, the bands drawn from it, the bitmap over them pixel for pixel, the copy
@@ -11,9 +11,9 @@
 // bitmap's half size (world units) are written next to each picture. The widths (`mocno`, the owner 2026-12-04) live here (EDGE);
 // the night ink and the class colors are read from game.js (OBJECT_CONTRAST_INK, TIERS), so the copies follow them.
 // Encoding, as the bitmaps themselves (tools/build-object-raster.mjs): the two T1 kinds (LOSSLESS) WebP lossless (Chromium quality 1.0,
-// VP8L) -- at 27-50 px a lossy WebP moved 11-13 % of their band pixels by > 8 / 255 --, every other kind lossy WebP quality 0.92: measured
-// in round 5 against the lossless copy, 3.9-5.9 % of its band pixels move by > 8 / 255 and < 0.5 % by > 16 (no visible smear of the
-// contour), for 2.5 MB of copies instead of 6.8 MB (docs/CHANGELOG.md). --quality=X encodes every copy at X (lossless = 1), to compare;
+// VP8L) -- at 27-50 px a lossy WebP moved 11-13 % of their band pixels by > 8 / 255 --, every other kind lossy WebP quality 0.85 (round 6;
+// 0.92 in round 5): measured against the lossless copy, 6.2-9.4 % of its band pixels move by > 8 / 255 and 0.55-0.93 % by > 16 (0.92:
+// 3.9-5.9 % / < 0.5 %), no visible smear of the contour, for 2.1 MB of copies instead of 2.5 MB (0.92) / 6.8 MB (docs/CHANGELOG.md). --quality=X encodes every copy at X (lossless = 1), to compare;
 // --out=DIR also writes each copy as a .webp and build-log.json (sizes, k, how far each encoded copy is from its canvas).
 // --check rebuilds in memory and compares with the files on disk byte for byte (exit 1 on any difference); a second build writes
 // the same bytes (same Chromium).
@@ -28,9 +28,9 @@ const arg = (n, d) => { const a = process.argv.find((x) => x.startsWith('--' + n
 const CHECK = process.argv.includes('--check');
 const QUALITY = arg('quality', '');
 const Q = QUALITY === 'lossless' ? 1 : QUALITY ? Number(QUALITY) : null;   // null = the default per kind (LOSSLESS / LOSSY)
-const LOSSLESS = new Set(['fragment', 'kapsula']), LOSSY = 0.92;
+const LOSSLESS = new Set(['fragment', 'kapsula']), LOSSY = Number(arg('lossy', '0.85'));   // --lossy=X: T2-T6 at X, T1 still lossless (to compare)
 const qualityOf = (kind) => Q || (LOSSLESS.has(kind) ? 1 : LOSSY);
-if (Q !== null && !(Q > 0 && Q <= 1)) { console.error('usage: node tools/build-object-contrast.mjs [--check] [--quality=lossless|0..1] [--out=DIR] [--only=KINDS]'); process.exit(2); }
+if ((Q !== null && !(Q > 0 && Q <= 1)) || !(LOSSY > 0 && LOSSY <= 1)) { console.error('usage: node tools/build-object-contrast.mjs [--check] [--quality=lossless|0..1] [--out=DIR] [--only=KINDS]'); process.exit(2); }
 const OUT = arg('out', '') ? path.resolve(arg('out', '')) : null;   // work files (one .webp per copy + build-log.json), optional
 const ONLY = arg('only', '') ? new Set(arg('only', '').split(',')) : null;
 if (ONLY && !OUT) { console.error('--only writes no module (they are rebuilt whole): use it with --out=DIR to look at single kinds'); process.exit(2); }
