@@ -14,12 +14,14 @@
 //   lot luma / chroma: mean luma and mean max-min channel spread of the no-object frame (the toned lots show here);
 //   still repaints: CityFloor chunk paints over 60 still frames after 40 warm-up frames (must be 0);
 //   render ms: mean Game.render() wall time over 30 frames (machine-dependent, informative only: perf1 --bench is the measure).
-// Checks: OFF = the candidate with ?objContrast=off (loopback QA switch) draws every staged PC frame pixel-identical to the base (nothing
-// else changed); BUILD (round 5: the outlined copies are ready-made, objects-contrast-2.js / -3.js from tools/build-object-contrast.mjs) =
+// Checks: OFF = the candidate with ?objContrast=off&lotStep=on (loopback QA switches) draws every staged PC frame pixel-identical to the
+// base (nothing else changed); STEP (round 6) = with ?objContrast=off alone each of those frames differs from the base -- the painted lots
+// lost their step shadow, the one change made outside the contrast (OFF proves it is the only one) -- and the before/after sheet
+// final-cien.png (one PC frame per zone, base | no shadow, < 5 MB); BUILD (round 5: the outlined copies are ready-made, objects-contrast-2.js / -3.js from tools/build-object-contrast.mjs) =
 // both modules hold the 21 kinds of objects-raster-*.js with both copies, were built from the bitmap modules in the repo now (the sha256
 // in their header), and every entry's w = 2 x half x q, half = the game's own (OBJECT_RASTER_META), 0.5 <= k <= 1 (the byte-for-byte
-// rebuild is the tool's own --check); MEM = the decoded copies vs the bitmaps the base decodes, at 2 px / 3 px, in a round: no bitmap
-// itself is decoded, net memory below 0, plus the renderer processes' private memory (Windows, informative); POP = a real phone round with
+// rebuild is the tool's own --check); MEM = the decoded copies vs the bitmaps the base decodes, at 2 px / 3 px, in a round: asking each
+// kind for one copy decodes only that one (21, round 6), asking for both decodes 42; no bitmap itself is decoded, net memory below 0, plus the renderer processes' private memory (Windows, informative); POP = a real phone round with
 // the real clock, started as soon as the menu is up, base and candidate: time until the kinds in the first frame and all 21 kinds can be
 // drawn as bitmaps / outlined copies (decode only since round 5: nothing is computed in the browser).
 // Output: qa/out/20261204-obiekty-kontrast<tag>/zrzuty-final/<base|kandydat>/<frame>-<size>-<sector>.png, final-<strefa>.png (< 5 MB),
@@ -176,8 +178,8 @@ async function measure(page) {
   });
 }
 
-/** The pictures a round decodes at 2 px and 3 px (real clock): the candidate's outlined copies (both per kind) against the bitmaps the base
- *  decodes (each its whole sprite canvas, RGBA); how many plain bitmaps the candidate decoded (0 with the outlines on), whether every
+/** The pictures a round decodes at 2 px and 3 px (real clock): the candidate's outlined copies -- first one per kind (the locked `big`
+ *  copy only: round 6 decodes only the copy drawn), then both -- against the bitmaps the base decodes (each its whole sprite canvas, RGBA); how many plain bitmaps the candidate decoded (0 with the outlines on), whether every
  *  copy's half size is the game's own. */
 async function memory(page) {
   return page.evaluate(async (ORDER) => {
@@ -189,12 +191,19 @@ async function memory(page) {
         R.setMax(0); R.setMax(q); if (q === 3) R.fit(9);
         const t0 = performance.now(), sizes = {};
         for (const k of ORDER) { const w = 2 * m.__qaMeta[k].half * q; sizes[k] = w * w * 4; }   // the sprite canvas of each bitmap (decoded RGBA)
+        const settle = async () => {
+          let ok = false;
+          while (!ok && performance.now() - t0 < 20000) {
+            await new Promise(r => setTimeout(r, 25));
+            ok = ORDER.every(k => R.imgs[q][k] && R.ready(R.imgs[q][k]));
+          }
+          return ok;
+        };
+        const count = () => ORDER.reduce((a, k) => { const e = R.imgs[q][k]; return a + (e && !(e instanceof Image) ? ['eat', 'big'].filter(md => e[md] && e[md].naturalWidth).length : 0); }, 0);
         for (const k of ORDER) R.get(k, m.__qaMeta[k].r);
-        let done = false;
-        while (!done && performance.now() - t0 < 20000) {
-          await new Promise(r => setTimeout(r, 25));
-          done = ORDER.every(k => R.imgs[q][k] && R.ready(R.imgs[q][k]));
-        }
+        const oneReady = await settle(), oneCopies = count(), oneEat = ORDER.filter(k => R.imgs[q][k] && R.imgs[q][k].eat).length;
+        for (const k of ORDER) R.get(k, m.__qaMeta[k].r, true);
+        const done = await settle();
         let bytes = 0, plain = 0, copies = 0, halfOk = true;
         for (const k of ORDER) {
           const e = R.imgs[q][k];
@@ -204,7 +213,7 @@ async function memory(page) {
           for (const ed of [true, false]) { const b = R.get(k, m.__qaMeta[k].r, ed); if (!b || !b.c || b.half !== m.__qaMeta[k].half || b.c.w !== 2 * m.__qaMeta[k].half * q) halfOk = false; }
         }
         const srcMB = Object.values(sizes).reduce((a, b) => a + b, 0) / 1048576;
-        out['q' + q] = { allReady: done, wallMs: Math.round(performance.now() - t0), bitmapsMB: +srcMB.toFixed(2), decodedMB: +(bytes / 1048576).toFixed(2), copies, plainBitmaps: plain, netMB: +(bytes / 1048576 - srcMB).toFixed(2), halfOk };
+        out['q' + q] = { oneReady, oneCopies, oneEat, allReady: done, wallMs: Math.round(performance.now() - t0), bitmapsMB: +srcMB.toFixed(2), decodedMB: +(bytes / 1048576).toFixed(2), copies, plainBitmaps: plain, netMB: +(bytes / 1048576 - srcMB).toFixed(2), halfOk };
       }
     } finally { performance.now = frozen; }
     return out;
@@ -320,6 +329,47 @@ async function sheets(shots, sectors) {
   return out;
 }
 
+/** Round 6: one sheet, one PC frame (small vortex) per zone, BAZA | BEZ CIENIA (the candidate with ?objContrast=off: the painted lots'
+ *  step shadow is the only difference), scaled down until the PNG is under 5 MB. */
+async function stepSheet(sectors) {
+  const { chromium } = await import('./lib.mjs');
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    const data = sectors.map(sec => ({ title: SECTORS[sec][0], files: ['base', 'bezcienia'].map(v => path.join(SHOTS, v, `pc-small-${sec}.png`)).map(f => fs.existsSync(f) ? 'data:image/png;base64,' + fs.readFileSync(f).toString('base64') : null) }));
+    const file = path.join(SHOTS, 'final-cien.png');
+    let colw = 960, b64 = '';
+    for (let tries = 0; tries < 10; tries++) {
+      b64 = await page.evaluate(async ({ data, COLW }) => {
+        const load = (u) => new Promise((res) => { if (!u) return res(null); const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = u; });
+        const HEAD = 40, LAB = 26, rows = [];
+        for (const d of data) { const ims = await Promise.all(d.files.map(load)), any = ims.find(Boolean); if (any) rows.push({ d, ims, h: Math.round(COLW * any.naturalHeight / any.naturalWidth) }); }
+        const cv = document.createElement('canvas');
+        cv.width = COLW * 2; cv.height = HEAD + rows.reduce((a, r) => a + r.h + LAB, 0);
+        const g = cv.getContext('2d');
+        g.fillStyle = '#0b0f17'; g.fillRect(0, 0, cv.width, cv.height);
+        g.fillStyle = '#f2f8ff'; g.font = '700 20px sans-serif'; g.textBaseline = 'middle';
+        ['PRZED: baza (cień działki)', 'PO: bez cienia na malowanych działkach (?objContrast=off)'].forEach((v, i) => g.fillText(v, i * COLW + 12, HEAD / 2));
+        let y = HEAD;
+        for (const r of rows) {
+          g.fillStyle = '#9fb2c8'; g.font = '600 15px sans-serif'; g.fillText(`${r.d.title} · pc 1920×1080 · wir mały (T2)`, 12, y + LAB / 2);
+          y += LAB;
+          r.ims.forEach((im, i) => { if (im) { g.imageSmoothingQuality = 'high'; g.drawImage(im, i * COLW, y, COLW, r.h); } });
+          y += r.h;
+        }
+        return cv.toDataURL('image/png').split(',')[1];
+      }, { data, COLW: colw });
+      if (b64.length * 0.75 < SHEET_MAX) break;
+      colw = Math.floor(colw * 0.85);
+    }
+    fs.writeFileSync(file, Buffer.from(b64, 'base64'));
+    const bytes = fs.statSync(file).size;
+    const out = { file: path.relative(ROOT, file), bytes, MB: +(bytes / 1e6).toFixed(2), under5MB: bytes < SHEET_MAX, colw };
+    console.log(`  step sheet ${out.file} (${bytes} B = ${out.MB} MB, ${colw} px per column)`);
+    return out;
+  } finally { await browser.close(); }
+}
+
 async function shoot(url, name, query, shots, sectors, metrics) {
   const dir = path.join(SHOTS, name);
   fs.mkdirSync(dir, { recursive: true });
@@ -340,7 +390,7 @@ async function shoot(url, name, query, shots, sectors, metrics) {
       metrics.errors[name].push(...g.errors);
     } finally { await g.browser.close(); }
   }
-  if (name === 'off') fs.rmSync(dir, { recursive: true, force: true });
+  if (name === 'off') fs.rmSync(dir, { recursive: true, force: true });   // ('bezcienia' is kept: the step sheet reads it)
   console.log(`  ${name}: done (${metrics.errors[name].length} errors)`);
 }
 
@@ -355,7 +405,10 @@ export async function run({ base, shots = SHOT_SET, sectors = Object.keys(SECTOR
   try {
     await shoot(bs.url, 'base', '', shots, sectors, metrics);
     await shoot(cs.url, 'kandydat', '', shots, sectors, metrics);
-    if (doOff) await shoot(cs.url, 'off', '?objContrast=off', ['pc-small'], sectors, metrics);
+    if (doOff) {
+      await shoot(cs.url, 'off', '?objContrast=off&lotStep=on', ['pc-small'], sectors, metrics);
+      await shoot(cs.url, 'bezcienia', '?objContrast=off', ['pc-small'], sectors, metrics);   // round 6: the painted lots' step shadow gone
+    }
     if (doMem) {
       for (const [name, url, q] of [['base', bs.url, ''], ['kandydat', cs.url, '']]) {
         const g = await session(url, 'phone', q);
@@ -371,6 +424,7 @@ export async function run({ base, shots = SHOT_SET, sectors = Object.keys(SECTOR
     if (doPop) { metrics.popinBase = await popin(bs.url); metrics.popin = await popin(cs.url); }
   } finally { bs.server.close(); cs.server.close(); }
   if (doSheets) metrics.sheets = await sheets(shots, sectors);
+  if (doOff && doSheets) metrics.stepSheet = await stepSheet(sectors);
   fs.writeFileSync(path.join(DIR, 'metrics.json'), JSON.stringify(metrics, null, 1));
   const medOf = (a) => { const s = a.filter(v => v != null).sort((x, y) => x - y); return s.length ? s[s.length >> 1] : null; };
   const rowsOut = [];
@@ -390,11 +444,14 @@ export async function run({ base, shots = SHOT_SET, sectors = Object.keys(SECTOR
   results.push(report(`objcontrast1: candidate edible edge contrast above the base (median ${mE} vs ${bE})`, mE > bE, `${mE} vs ${bE}`));
   if (doOff) {
     const offs = all.filter(([k]) => k.startsWith('off|')), bad = offs.filter(([k, s]) => { const b = metrics.scenes[k.replace(/^off/, 'base')]; return !b || b.hash !== s.hash; });
-    results.push(report('objcontrast1 OFF: with ?objContrast=off the candidate draws every staged PC frame pixel-identical to the base (nothing but the contrast changed)', offs.length > 0 && !bad.length, bad.map(([k]) => k).join('; ') || `${offs.length} frames equal`));
+    results.push(report('objcontrast1 OFF: with ?objContrast=off&lotStep=on the candidate draws every staged PC frame pixel-identical to the base (nothing but the contrast and the painted lots\' step shadow changed)', offs.length > 0 && !bad.length, bad.map(([k]) => k).join('; ') || `${offs.length} frames equal`));
+    const st = all.filter(([k]) => k.startsWith('bezcienia|')), same = st.filter(([k, s]) => { const b = metrics.scenes[k.replace(/^bezcienia/, 'base')]; return !b || b.hash === s.hash; });
+    const sh = metrics.stepSheet;
+    results.push(report('objcontrast1 STEP: with ?objContrast=off alone every staged PC frame differs from the base (the painted lots lost their step shadow, round 6; OFF above proves it is the only change) and the before/after sheet is under 5 MB', st.length > 0 && !same.length && (!sh || sh.under5MB), `${st.length - same.length}/${st.length} frames differ${same.length ? ' -- same: ' + same.map(([k]) => k).join('; ') : ''}${sh ? ` · ${sh.file} ${sh.bytes} B` : ''}`));
   } else results.push(report('objcontrast1 OFF', true, 'NOT RUN: --nooff'));
   if (doMem) {
-    const k = metrics.memory.kandydat || {}, ok = ['q2', 'q3'].every(q => k[q] && k[q].allReady && k[q].copies === 42 && k[q].plainBitmaps === 0 && k[q].netMB < 0 && k[q].halfOk);
-    results.push(report('objcontrast1 MEM: all 21 kinds ready at 2 px and 3 px as their 42 outlined copies, no bitmap itself decoded, every copy at the game\'s half size, net memory (decoded copies - the base\'s bitmaps) below 0', ok, JSON.stringify({ q2: k.q2, q3: k.q3 })));
+    const k = metrics.memory.kandydat || {}, ok = ['q2', 'q3'].every(q => k[q] && k[q].oneReady && k[q].oneCopies === 21 && k[q].oneEat === 0 && k[q].allReady && k[q].copies === 42 && k[q].plainBitmaps === 0 && k[q].netMB < 0 && k[q].halfOk);
+    results.push(report('objcontrast1 MEM: at 2 px and 3 px one copy asked per kind decodes only that one (21), both asked = all 42 outlined copies, no bitmap itself decoded, every copy at the game\'s half size, net memory (decoded copies - the base\'s bitmaps) below 0', ok, JSON.stringify({ q2: k.q2, q3: k.q3 })));
   } else results.push(report('objcontrast1 MEM', true, 'NOT RUN: --nomem'));
   if (doPop) {
     const p = metrics.popin || {}, pb = metrics.popinBase || {};

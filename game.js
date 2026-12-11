@@ -7316,32 +7316,38 @@ const OBJECT_RASTER_META = (() => {
   const m = {};
   for (const t of Object.values(TIERS)) {
     if (t.minR !== t.maxR) continue;
-    for (const k of t.subtypes) if (OBJECT_RASTER_2PX[k]) m[k] = { r: t.minR, half: Math.ceil(t.minR * 1.5 + 6) };
+    for (const k of t.subtypes) if (OBJECT_RASTER_2PX[k]) m[k] = { r: t.minR, half: Math.ceil(t.minR * 1.5 + 6), eatTier: t.minSizeTier };
   }
   return m;
 })();
 const OBJECT_RASTER = {
   max: 0,         // the best size this quality level allows: 0 = off (gfx 0), 2 (gfx 1), 3 (gfx 2)
   q: 0,           // the size in use now (px per world unit): 0 / 2 / 3
-  // kind -> Image (?objContrast=off: the bitmap) or { eat, big } (its two outlined copies, GG-OBJ-CONTRAST-01) -- a failed Image stays
-  // in the list with .failed so it is not retried
+  // kind -> Image (?objContrast=off: the bitmap) or { eat?, big? } (its outlined copies, GG-OBJ-CONTRAST-01: only the ones asked for so
+  // far are decoded) -- a failed Image stays in the list with .failed so it is not retried
   imgs: { 2: {}, 3: {} },
   warming: false,
+  // GG-OBJ-CONTRAST-01 round 6: the player's eat tier (Game.holeCanEat(): size tier + SZAŁ), set by Game.render() before the objects are
+  // drawn -- the warm-up decodes, for each kind, the copy that tier draws (eat or big); -1 = not known yet (big)
+  eatTier: -1,
   /** The picture for this kind and radius, or null (draw the vector look): { img, half } -- the bitmap -- or, with the outlines on,
    *  { img, half, c } -- the copy for `edible` (eat: true, big: false / not given) and where it goes (c, see drawObjectBitmap()).
-   *  The first request decodes the kind (both its copies); the first one of a size also queues the other kinds a few ms apart so they
-   *  are ready before they scroll in. While the size just switched to is not decoded yet, the other size's picture of the kind is used. */
+   *  The first request decodes the kind -- only the copy asked for (round 6: the other one waits until it is drawn, e.g. at an unlock);
+   *  the first one of a size also queues the other kinds a few ms apart (each with the copy the player's eat tier draws) so they are
+   *  ready before they scroll in. While the size just switched to is not decoded yet, the other size's picture of the kind is used; an
+   *  edible kind whose eat copy is still decoding keeps its big copy for those frames (never the reverse: no light rim on a locked one). */
   get(kind, r, edible) {
     const q = this.q, meta = OBJECT_RASTER_META[kind];
     // GG-SIZE-CONSISTENCY-01: an Arena object at its ARENA_KIND_RADIUS draws its own (unchanged) bitmap scaled to that radius
     const pr = meta && ARENA_KIND_RADIUS[kind] && Math.round(r) === ARENA_KIND_RADIUS[kind] ? r / meta.r : 1;
     if (!q || !meta || (Math.round(r) !== meta.r && pr === 1) || typeof Image !== 'function') return null;
+    const mode = edible ? 'eat' : 'big';
     let im = this.imgs[q][kind];
-    if (!im) {
-      im = this.load(q, kind);
+    if (!im || (OBJECT_CONTRAST_ON && !im[mode])) {
+      im = this.load(q, kind, mode);
       if (!this.warming) {
         this.warming = true;
-        Object.keys(OBJECT_RASTER_META).forEach((k, i) => setTimeout(() => { if (this.q === q && !this.imgs[q][k]) this.load(q, k); }, 40 + i * 25));
+        Object.keys(OBJECT_RASTER_META).forEach((k, i) => setTimeout(() => { if (this.q === q && !this.imgs[q][k]) this.load(q, k, this.want(k)); }, 40 + i * 25));
       }
     }
     if (!OBJECT_CONTRAST_ON) {
@@ -7349,22 +7355,24 @@ const OBJECT_RASTER = {
       const o = this.imgs[q === 3 ? 2 : 3][kind];
       return o && OBJECT_RASTER.ready(o) ? { img: o, half: meta.half * pr } : null;
     }
-    const mode = edible ? 'eat' : 'big';
-    let pic = im[mode], c = OBJECT_CONTRAST_COPY[q][kind][mode];
-    if (!OBJECT_RASTER.ready(pic)) {
-      const o = this.imgs[q === 3 ? 2 : 3][kind];
-      if (!o || !OBJECT_RASTER.ready(o[mode])) return null;
-      pic = o[mode]; c = OBJECT_CONTRAST_COPY[q === 3 ? 2 : 3][kind][mode];
-    }
-    return { img: pic, half: meta.half * pr, c };
+    const oq = q === 3 ? 2 : 3, o = this.imgs[oq][kind];
+    const pick = (e, m, qq) => e && this.ready(e[m]) ? { img: e[m], half: meta.half * pr, c: OBJECT_CONTRAST_COPY[qq][kind][m] } : null;
+    return pick(im, mode, q) || pick(o, mode, oq) || (edible ? pick(im, 'big', q) || pick(o, 'big', oq) : null);
   },
-  /** An Image decoded, or (with the outlines on) a kind's both copies decoded. */
-  ready(im) { return im instanceof Image ? im.complete && im.naturalWidth > 0 && !im.failed : !!im && this.ready(im.eat) && this.ready(im.big); },
-  load(q, kind) {
+  /** The copy the player's eat tier draws for this kind (warm-up). */
+  want(kind) { return this.eatTier >= OBJECT_RASTER_META[kind].eatTier ? 'eat' : 'big'; },
+  /** An Image decoded, or (with the outlines on) a kind whose copies asked for so far are all decoded. */
+  ready(im) {
+    if (im instanceof Image) return im.complete && im.naturalWidth > 0 && !im.failed;
+    return !!im && !!(im.eat || im.big) && (!im.eat || this.ready(im.eat)) && (!im.big || this.ready(im.big));
+  },
+  load(q, kind, mode) {
     if (!OBJECT_CONTRAST_ON) return this.imgs[q][kind] = this.image(OBJECT_RASTER_SRC[q][kind]);
-    // GG-OBJ-CONTRAST-01: the two outlined copies, built ahead by tools/build-object-contrast.mjs -- the bitmap itself is not decoded
-    const c = OBJECT_CONTRAST_SRC[q][kind];
-    return this.imgs[q][kind] = { eat: this.image(c.eat.src), big: this.image(c.big.src) };
+    // GG-OBJ-CONTRAST-01: an outlined copy, built ahead by tools/build-object-contrast.mjs -- the bitmap itself is not decoded; round 6:
+    // only the copy asked for (eat or big), the other one when it is first drawn
+    const e = this.imgs[q][kind] || (this.imgs[q][kind] = {});
+    if (!e[mode]) e[mode] = this.image(OBJECT_CONTRAST_SRC[q][kind][mode].src);
+    return e;
   },
   image(src) {
     const im = new Image();
@@ -7425,6 +7433,14 @@ const OBJECT_CONTRAST_ON = (() => {
     if (typeof location !== 'undefined' && devIsLoopback()) return new URLSearchParams(location.search).get('objContrast') !== 'off';
   } catch (e) { /* no location: on */ }
   return true;
+})();
+/** GG-OBJ-CONTRAST-01 round 6: a painted lot has no step shadow (CityFloor, "The lot lies a step below the sidewalk"). QA only, on a
+ *  loopback server (as ?objContrast=off): ?lotStep=on draws it again, so ?objContrast=off&lotStep=on is the base look pixel for pixel. */
+const LOT_STEP_ON_PAINTED = (() => {
+  try {
+    if (typeof location !== 'undefined' && devIsLoopback()) return new URLSearchParams(location.search).get('lotStep') === 'on';
+  } catch (e) { /* no location: off */ }
+  return false;
 })();
 const OBJECT_CONTRAST_INK = [4, 8, 14];   // the night ink of the lot toning (toned() / TONE_INK; tools/build-object-contrast.mjs reads it)
 const OBJECT_CONTRAST_SRC = { 2: OBJECT_CONTRAST_2PX, 3: OBJECT_CONTRAST_3PX };
@@ -12302,6 +12318,7 @@ const CITY_ART = (() => {
     // 4. The lot: its material and one composition.
     c.save(); lot(); c.clip();
     tone = toned;
+    let painted = false;   // a painted lot texture was drawn (the 6 Arena zones), see the step shadow below
     try {
       c.fillStyle = tone(K.g); c.fillRect(lx, ly, ls, ls);
       const lotRng = new SeededRNG(cityHash(i, j, 2));
@@ -12321,6 +12338,7 @@ const CITY_ART = (() => {
         c.drawImage(pm, il * w, it * h, (1 - il - ir) * w, (1 - it - ib) * h, lx, ly, ls, ls);
       } else if (pm) c.drawImage(pm, lx, ly, ls, ls);
       else (LOTS[d] || LOTS.plac)[variant](c, lx, ly, ls, K, lotRng);
+      painted = !!pm;
       if (pm && OBJECT_CONTRAST_ON) {
         // GG-OBJ-CONTRAST-01 (T): the painted lot steps back from the objects -- partly desaturated (a gray 'saturation' fill keeps
         // each pixel's luminance) and toned toward the night ink, once per chunk paint (the chunk cache keeps it; nothing per frame).
@@ -12344,9 +12362,12 @@ const CITY_ART = (() => {
         });
       }
     }
-    // The lot lies a step below the sidewalk.
-    c.strokeStyle = 'rgba(0, 0, 0, 0.36)'; c.lineWidth = 12;
-    c.translate(3.5, 3.5); lot(); c.stroke();
+    // The lot lies a step below the sidewalk. GG-OBJ-CONTRAST-01 round 6: only on a vector lot (Campaign, the fallback, gfx 0) -- a
+    // painted lot texture carries its own edge, and this dark L band (top and left) read as a stray shadow over it.
+    if (!painted || LOT_STEP_ON_PAINTED) {
+      c.strokeStyle = 'rgba(0, 0, 0, 0.36)'; c.lineWidth = 12;
+      c.translate(3.5, 3.5); lot(); c.stroke();
+    }
     c.restore();
 
     // 5. Rdzeń Miasta: the core's rings, inlaid in brass over the junction.
@@ -13148,7 +13169,7 @@ class WorldObject {
 
     // GG-OBJ-CONTRAST-01: a bitmap object says "edible" with its light rim, so the breathing ring stays only on the vector look
     // (gfx 0, a bitmap not decoded yet / failed) -- one mark per object, not two.
-    if (highlight > 0 && !this.eating && (!OBJECT_CONTRAST_ON || !OBJECT_RASTER.get(this.subtype, this.radius, true))) {
+    if (highlight > 0 && !this.eating && (!OBJECT_CONTRAST_ON || !OBJECT_RASTER.get(this.subtype, this.radius, edible))) {
       const breathe = 0.5 + 0.5 * Math.sin(performance.now() / 260);
       ctx.save();
       ctx.globalAlpha = highlight * (0.35 + 0.35 * breathe);
@@ -23228,6 +23249,8 @@ class Game {
 
     this.drawCityFloor(ctx, time);
     const vis = this.visibleByDrawOrder(this.objects);
+    // GG-OBJ-CONTRAST-01 round 6: the eat tier the warm-up decodes copies for (the same sum as holeCanEat())
+    OBJECT_RASTER.eatTier = this.player ? getSizeTierIndex(this.player.radius) + (this.frenzyActive ? 1 : 0) : -1;
     for (const obj of vis) obj.draw(ctx, this.canEatHighlight(obj), this.holeCanEat(this.player, obj));   // GG-OBJ-CONTRAST-01: the player's eat gate
     vis.length = 0;
     this.drawDangerHalos(ctx);
