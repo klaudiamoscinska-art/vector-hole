@@ -11653,11 +11653,12 @@ const PM_PLAC_MAP = [[5, 0, 3], [4, 2, 1, 0], [1, 3, 4, 2], [, , 5]];
  *  lists; the same lazy decode, vector fallback and per-district cache drop for PM (plac) and TG (dachy). */
 function makeLotTex(src, district) {
   const imgs = {};          // size -> [Image x6]
-  const floors = new Set(); // CityFloor instances that painted an Arena chunk
+  const floors = new Set(); // CityFloor instances that painted an Arena chunk (or a Campaign chunk of this floor)
   function drop(floor) {
+    // an Arena chunk ('*|i|j') of this district, or (GG-ROAD-CAMPAIGN-RASTER-01) a Campaign chunk ('<theme>|i|j') whose district floor this is
     for (const [key, e] of floor.cache) {
-      const m = /^\*\|(\d+)\|(\d+)$/.exec(key);
-      if (m && cityDistrict(+m[1], +m[2]) === district) { floor.cache.delete(key); floor.pixels -= e.px; }
+      const m = /^([^|]+)\|(\d+)\|(\d+)$/.exec(key);
+      if (m && (m[1] === '*' ? cityDistrict(+m[2], +m[3]) : lotFloor(m[1])) === district) { floor.cache.delete(key); floor.pixels -= e.px; }
     }
   }
   function start(size) {
@@ -11712,6 +11713,23 @@ const GG_LOT_TEX = makeLotTex({ 768: GG_TEX_768, 512: GG_TEX_512 }, 'galeria');
  *  drop and the same source inset as TG / PS / PI / GG (the RM sheets also carry their own frame). Looks only. */
 const RM_RDZEN_MAP = [[], [], [], [, , , 0, 1], [, , , 2, 3]];
 const RM_LOT_TEX = makeLotTex({ 768: RM_TEX_768, 512: RM_TEX_512 }, 'rdzen');
+/** GG-ROAD-CAMPAIGN-RASTER-01: the painted lot set of each of the six Arena floors, with its Arena map [j][i] and its number of textures.
+ *  Campaign missions use the set of their district's floor (lotFloor()) on every block, by campaignLotVariant(). */
+const LOT_TEX_BY_FLOOR = {
+  plac: { tex: PM_LOT_TEX, map: PM_PLAC_MAP, n: 6 }, dachy: { tex: TG_LOT_TEX, map: TG_DACHY_MAP, n: 6 },
+  port: { tex: PS_LOT_TEX, map: PS_PORT_MAP, n: 6 }, park: { tex: PI_LOT_TEX, map: PI_PARK_MAP, n: 6 },
+  galeria: { tex: GG_LOT_TEX, map: GG_GALERIA_MAP, n: 6 }, rdzen: { tex: RM_LOT_TEX, map: RM_RDZEN_MAP, n: 4 }
+};
+/** The floor (one of the six Arena districts) a Campaign district is painted with: Rozdział I = its own, Rozdział II = DISTRICT_FLOOR. */
+function lotFloor(theme) {
+  return DISTRICT_FLOOR[theme] || theme;
+}
+/** The texture a Campaign block (i, j) of district `theme` draws: no RNG (the mission's layout stream is not touched), a pure function
+ *  of the block and the district -- side neighbours never equal (i + 2j: +-1 across, +-2 down, n >= 4), each district its own shift. */
+function campaignLotVariant(theme, i, j, n) {
+  const k = Math.max(0, DISTRICTS.findIndex(q => q.id === theme));
+  return (i + 2 * j + k) % n;
+}
 
 const CITY_ART = (() => {
   const P = CITY_PITCH, R = CITY_ROAD, B = CITY_BLEED;
@@ -12361,14 +12379,13 @@ const CITY_ART = (() => {
       // GG-PM-RASTER-02: Arena's Plac Neonów lots (theme null) are painted raster textures PM-A..F by the
       // explicit PM_PLAC_MAP (looks only; the vector `variant` above and its RNG call are unchanged);
       // not decoded yet -> the old vector composition (fallback).
-      const pmv = !theme && d === 'plac' ? PM_PLAC_MAP[j] && PM_PLAC_MAP[j][i] : undefined;
-      const tgv = !theme && d === 'dachy' ? TG_DACHY_MAP[j] && TG_DACHY_MAP[j][i] : undefined; // GG-TG-EXACT-6
-      const psv = !theme && d === 'port' ? PS_PORT_MAP[j] && PS_PORT_MAP[j][i] : undefined; // GG-PS-EXACT-6
-      const piv = !theme && d === 'park' ? PI_PARK_MAP[j] && PI_PARK_MAP[j][i] : undefined; // GG-PI-EXACT-6
-      const ggv = !theme && d === 'galeria' ? GG_GALERIA_MAP[j] && GG_GALERIA_MAP[j][i] : undefined; // GG-GALERIA-GLITCH-EXACT-6
-      const rmv = !theme && d === 'rdzen' ? RM_RDZEN_MAP[j] && RM_RDZEN_MAP[j][i] : undefined; // GG-RM-EXACT-4
-      const pm = pmv !== undefined ? PM_LOT_TEX.get(pmv, rich) : tgv !== undefined ? TG_LOT_TEX.get(tgv, rich) : psv !== undefined ? PS_LOT_TEX.get(psv, rich) : piv !== undefined ? PI_LOT_TEX.get(piv, rich) : ggv !== undefined ? GG_LOT_TEX.get(ggv, rich) : rmv !== undefined ? RM_LOT_TEX.get(rmv, rich) : null;
-      if (pm && pmv === undefined) { // TG, PS, PI, GG and RM sheets carry their own frame: draw the surface inside TG_LOT_INSET; PM is drawn whole
+      // GG-TG-EXACT-6, GG-PS-EXACT-6, GG-PI-EXACT-6, GG-GALERIA-GLITCH-EXACT-6, GG-RM-EXACT-4: the same for the other five Arena zones, each by its
+      // own map (LOT_TEX_BY_FLOOR). GG-ROAD-CAMPAIGN-RASTER-01: a Campaign mission (theme) paints every block with its district floor's set
+      // (lotFloor(): Rozdział II -> its Rozdział I floor), the texture by campaignLotVariant(); the district's own vector lots stay the fallback.
+      const set = LOT_TEX_BY_FLOOR[theme ? lotFloor(theme) : d];
+      const tv = !set ? undefined : theme ? campaignLotVariant(theme, i, j, set.n) : set.map[j] && set.map[j][i];
+      const pm = tv !== undefined ? set.tex.get(tv, rich) : null;
+      if (pm && set.tex !== PM_LOT_TEX) { // TG, PS, PI, GG and RM sheets carry their own frame: draw the surface inside TG_LOT_INSET; PM is drawn whole
         const w = pm.naturalWidth, h = pm.naturalHeight, [il, it, ir, ib] = TG_LOT_INSET;
         c.drawImage(pm, il * w, it * h, (1 - il - ir) * w, (1 - it - ib) * h, lx, ly, ls, ls);
       } else if (pm) c.drawImage(pm, lx, ly, ls, ls);
@@ -12397,7 +12414,7 @@ const CITY_ART = (() => {
         });
       }
     }
-    // The lot lies a step below the sidewalk. GG-OBJ-CONTRAST-01 round 6: only on a vector lot (Campaign, the fallback before the texture decodes, the welcome scene); a painted round-floor tile has none, gfx 0 included (it draws the 512 texture) -- a
+    // The lot lies a step below the sidewalk. GG-OBJ-CONTRAST-01 round 6: only on a vector lot (the fallback before the texture decodes, the welcome scene; Campaign lots are painted too since GG-ROAD-CAMPAIGN-RASTER-01); a painted round-floor tile has none, gfx 0 included (it draws the 512 texture) -- a
     // painted lot texture carries its own edge, and this dark L band (top and left) read as a stray shadow over it.
     if (!painted || LOT_STEP_ON_PAINTED || !(OBJECT_CONTRAST_ON && contrast)) {
       c.strokeStyle = 'rgba(0, 0, 0, 0.36)'; c.lineWidth = 12;
@@ -12477,6 +12494,7 @@ class CityFloor {
     c.translate(B - i * P, B - j * P);
     const rich = this.rich;
     if (!theme) { PM_LOT_TEX.watch(this); TG_LOT_TEX.watch(this); PS_LOT_TEX.watch(this); PI_LOT_TEX.watch(this); GG_LOT_TEX.watch(this); RM_LOT_TEX.watch(this); }
+    else if (LOT_TEX_BY_FLOOR[lotFloor(theme)]) LOT_TEX_BY_FLOOR[lotFloor(theme)].tex.watch(this);   // GG-ROAD-CAMPAIGN-RASTER-01: repaint when its set decodes
     paintCityChunk(c, i, j, theme, rich, this.contrast);
     this.renders++;
     const key = `${theme || '*'}|${i}|${j}`;
