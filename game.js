@@ -7307,7 +7307,8 @@ let OBJECT_SPRITE_DPR = 1;
 /** GG-OBJECTS-RASTER-02: the 21 approved Arena object sprites (T1-T6) as WebP bitmaps, a look only.
  *  Used for a WorldObject (Arena) when the quality level has them: gfx 2 = 3 px per world unit, gfx 1 = 2 px,
  *  gfx 0 (and any kind with no bitmap, an image still decoding or one that failed) = the vector look, exactly as before.
- *  Campaign, menus and the welcome scene never pass `raster`, so they keep the vector art. A bitmap is the whole
+ *  Menus and the welcome scene never pass `raster`, so they keep the vector art; a Campaign object of one of the 21 kinds passes it with
+ *  `campaign` (GG-ROAD-CAMPAIGN-RASTER-01: same bitmap, drawn at its old vector size, see drawObjectArt()). A bitmap is the whole
  *  sprite canvas of the vector look (2*ceil(1.5 r + 6) world units square, centre = the object's centre) and is drawn
  *  straight from its Image (no extra canvas). Radius, hitbox, mass, spawn and RNG are not touched. */
 const OBJECT_RASTER_SRC = { 2: OBJECT_RASTER_2PX, 3: OBJECT_RASTER_3PX };
@@ -7450,6 +7451,15 @@ const OBJECT_CONTRAST_ON = (() => {
 const LOT_STEP_ON_PAINTED = (() => {
   try {
     if (typeof location !== 'undefined' && devIsLoopback()) return new URLSearchParams(location.search).get('lotStep') === 'on';
+  } catch (e) { /* no location: off */ }
+  return false;
+})();
+/** GG-ROAD-CAMPAIGN-RASTER-01: QA only, on a loopback server (as ?objContrast=off): ?road=base draws the old road again on every floor
+ *  (#0e1622 with dark gutters, the quarter's cast shadow, no fill under its rounded corners), so ?objContrast=off&road=base is the base
+ *  Arena look and ?road=base the base welcome scene, pixel for pixel (see CITY_ART.paintChunk()). */
+const ROAD_BASE_LOOK = (() => {
+  try {
+    if (typeof location !== 'undefined' && devIsLoopback()) return new URLSearchParams(location.search).get('road') === 'base';
   } catch (e) { /* no location: off */ }
   return false;
 })();
@@ -7626,7 +7636,7 @@ function getObjectSprite(kind, color, r, variant) {
  *  Size alone cannot say "locked" (REVIEW-01: eating is a tier gate, so at the threshold a locked and an eatable object look the same):
  *  a locked object near the vortex says so with a tier badge (Game.drawLockBadges()), an eatable one keeps the can-eat ring.
  *  (Variant A, P = 0.88 of the vortex at unlock, needed x1.21-2.0: pictures far past the hitbox and +38 % frame time in dense phone scenes.)
- *  T1 (fragment, kapsula: eatable from the first frame), the golden core, the portal, Campaign, menus and the welcome scene are not in it
+ *  T1 (fragment, kapsula: eatable from the first frame), the golden core, the portal, Campaign (its bitmaps: campaignRasterScale()), menus and the welcome scene are not in it
  *  (scale 1). The picture grows about the object's centre = the centre of its hitbox; the ground base (shadow + tier ring) grows with it.
  *  spawnViewBox() uses the bitmap factor, so no picture spawns over another. */
 const OBJECT_VIEW_SCALE = {
@@ -7654,6 +7664,22 @@ const OBJECT_VIEW_SCALE = {
 function objectViewScale(kind) {
   const v = OBJECT_VIEW_SCALE[kind];
   return v ? v[0] : 1;
+}
+/** GG-ROAD-CAMPAIGN-RASTER-01: how big a Campaign entity's bitmap is drawn -- the size its vector look has always had there (Campaign
+ *  has no OBJECT_VIEW_SCALE). Start: vs[0] / vs[1] (the ratio that gives both Arena looks the same perceived size P); then, per kind,
+ *  [eat copy (and the bare bitmap with ?objContrast=off), big copy] corrections measured so that P of the drawn copy equals P of the
+ *  base's vector look (`node qa/roadcamp1.mjs --base=DIR --derive`; the T1 bitmaps and some copies are not P-matched to the vector
+ *  look in the Arena either). A look only: radius, hitbox, eat gates and the layout are not touched. */
+const CAMPAIGN_RASTER_FIT = {
+  fragment: [0.92, 0.87], kapsula: [0.83, 0.8], samochod: [0.98, 0.95], lawka: [1, 0.93], kiosk: [0.99, 0.96], skrzynia: [1, 0.96],
+  latarnia: [0.96, 0.88], drzewo: [1.01, 0.94], znacznik: [0.99, 0.94], wezel: [1.01, 0.95], pylon: [1.03, 0.98], pawilon: [0.99, 0.97],
+  billboard: [1.07, 1.04], magazyn: [1, 0.97], autobus: [1, 0.98], tramwaj: [0.99, 0.96], ciezarowka: [1.01, 0.99], wiezowiec: [1, 0.96],
+  maszt: [0.99, 0.96], kopula: [1, 0.97]
+};
+function campaignRasterScale(kind, bmp) {
+  const v = OBJECT_VIEW_SCALE[kind], f = CAMPAIGN_RASTER_FIT[kind];
+  const big = !!(bmp.c && OBJECT_CONTRAST_COPY[2][kind] && bmp.c !== OBJECT_CONTRAST_COPY[2][kind].eat && bmp.c !== OBJECT_CONTRAST_COPY[3][kind].eat);
+  return (v ? v[0] / v[1] : 1) * (f ? f[big ? 1 : 0] : 1);
 }
 
 /** GG-OBJECTS-SCALE-FIX-01 (variant C): the "locked" signal. A locked Arena object (Game.holeCanEat() false -- the real eat gate, SZAŁ's
@@ -7715,12 +7741,14 @@ let OBJECT_ART_LITE = false;
 function drawObjectArt(ctx, kind, color, r, t, seed, opts = {}) {
   // GG-OBJECTS-RASTER-02: an Arena object with a ready bitmap (opts.raster, gfx 1/2) -- the same idle bob / breathe and live
   // overlay as the vector look, only the picture differs.
+  // GG-ROAD-CAMPAIGN-RASTER-01: a Campaign object (opts.campaign, with opts.raster) of one of the 21 kinds draws the same bitmap / outlined
+  // copy, at the size its vector look has always had there (campaignRasterScale()); the vector fallback stays at scale 1.
   const bmp = opts.raster ? OBJECT_RASTER.get(kind, r, opts.edible) : null;   // GG-OBJ-CONTRAST-01: the copy for opts.edible
   const vs = opts.raster ? OBJECT_VIEW_SCALE[kind] : null;   // GG-OBJECTS-SCALE-FIX-01: an Arena T2-T6 object is drawn bigger than r
   if (bmp) {
     const t1 = kind === 'fragment' || kind === 'kapsula';   // GG-OBJECTS-FIX-03: see OBJECT_T1
     const bob = Math.sin(t * 2.2 + seed) * Math.min(2, r * 0.08);
-    const breathe = (1 + Math.sin(t * 3 + seed * 1.7) * (t1 ? T1_BREATHE : 0.03)) * (vs ? vs[0] : 1);
+    const breathe = (1 + Math.sin(t * 3 + seed * 1.7) * (t1 ? T1_BREATHE : 0.03)) * (opts.campaign ? campaignRasterScale(kind, bmp) : vs ? vs[0] : 1);
     ctx.save();
     ctx.translate(0, bob);
     ctx.scale(breathe, breathe);
@@ -7733,13 +7761,14 @@ function drawObjectArt(ctx, kind, color, r, t, seed, opts = {}) {
     ctx.restore();
     return;
   }
+  const vv = vs && !opts.campaign ? vs[1] : 1;   // the vector look: Arena at its view scale, Campaign at 1 (as before)
   if (OBJECT_ART_LITE && opts.live !== false) {
-    const s = getObjectSprite(kind, color, r, opts.variant), h = s.half * (vs ? vs[1] : 1);
+    const s = getObjectSprite(kind, color, r, opts.variant), h = s.half * vv;
     ctx.drawImage(s.canvas, -h, -h, h * 2, h * 2);
     return;
   }
   const bob = Math.sin(t * 2.2 + seed) * Math.min(2, r * 0.08);
-  const breathe = (1 + Math.sin(t * 3 + seed * 1.7) * 0.03) * (vs ? vs[1] : 1);
+  const breathe = (1 + Math.sin(t * 3 + seed * 1.7) * 0.03) * vv;
   ctx.save();
   ctx.translate(0, bob);
   // GG-OBJECTS-02: no idle rocking -- every look keeps the one orientation
@@ -11644,11 +11673,12 @@ const PM_PLAC_MAP = [[5, 0, 3], [4, 2, 1, 0], [1, 3, 4, 2], [, , 5]];
  *  lists; the same lazy decode, vector fallback and per-district cache drop for PM (plac) and TG (dachy). */
 function makeLotTex(src, district) {
   const imgs = {};          // size -> [Image x6]
-  const floors = new Set(); // CityFloor instances that painted an Arena chunk
+  const floors = new Set(); // CityFloor instances that painted an Arena chunk (or a Campaign chunk of this floor)
   function drop(floor) {
+    // an Arena chunk ('*|i|j') of this district, or (GG-ROAD-CAMPAIGN-RASTER-01) a Campaign chunk ('<theme>|i|j') whose district floor this is
     for (const [key, e] of floor.cache) {
-      const m = /^\*\|(\d+)\|(\d+)$/.exec(key);
-      if (m && cityDistrict(+m[1], +m[2]) === district) { floor.cache.delete(key); floor.pixels -= e.px; }
+      const m = /^([^|]+)\|(\d+)\|(\d+)$/.exec(key);
+      if (m && (m[1] === '*' ? cityDistrict(+m[2], +m[3]) : lotFloor(m[1])) === district) { floor.cache.delete(key); floor.pixels -= e.px; }
     }
   }
   function start(size) {
@@ -11703,6 +11733,23 @@ const GG_LOT_TEX = makeLotTex({ 768: GG_TEX_768, 512: GG_TEX_512 }, 'galeria');
  *  drop and the same source inset as TG / PS / PI / GG (the RM sheets also carry their own frame). Looks only. */
 const RM_RDZEN_MAP = [[], [], [], [, , , 0, 1], [, , , 2, 3]];
 const RM_LOT_TEX = makeLotTex({ 768: RM_TEX_768, 512: RM_TEX_512 }, 'rdzen');
+/** GG-ROAD-CAMPAIGN-RASTER-01: the painted lot set of each of the six Arena floors, with its Arena map [j][i] and its number of textures.
+ *  Campaign missions use the set of their district's floor (lotFloor()) on every block, by campaignLotVariant(). */
+const LOT_TEX_BY_FLOOR = {
+  plac: { tex: PM_LOT_TEX, map: PM_PLAC_MAP, n: 6 }, dachy: { tex: TG_LOT_TEX, map: TG_DACHY_MAP, n: 6 },
+  port: { tex: PS_LOT_TEX, map: PS_PORT_MAP, n: 6 }, park: { tex: PI_LOT_TEX, map: PI_PARK_MAP, n: 6 },
+  galeria: { tex: GG_LOT_TEX, map: GG_GALERIA_MAP, n: 6 }, rdzen: { tex: RM_LOT_TEX, map: RM_RDZEN_MAP, n: 4 }
+};
+/** The floor (one of the six Arena districts) a Campaign district is painted with: Rozdział I = its own, Rozdział II = DISTRICT_FLOOR. */
+function lotFloor(theme) {
+  return DISTRICT_FLOOR[theme] || theme;
+}
+/** The texture a Campaign block (i, j) of district `theme` draws: no RNG (the mission's layout stream is not touched), a pure function
+ *  of the block and the district -- side neighbours never equal (i + 2j: +-1 across, +-2 down, n >= 4), each district its own shift. */
+function campaignLotVariant(theme, i, j, n) {
+  const k = Math.max(0, DISTRICTS.findIndex(q => q.id === theme));
+  return (i + 2 * j + k) % n;
+}
 
 const CITY_ART = (() => {
   const P = CITY_PITCH, R = CITY_ROAD, B = CITY_BLEED;
@@ -12237,6 +12284,10 @@ const CITY_ART = (() => {
   };
 
   /* ---- the chunk ---- */
+  // GG-ROAD-CAMPAIGN-RASTER-01 round 2: the even carriageway's one tone (luma 8.8), darker than the old #0e1622 (20.6) and its gutters
+  // #080d15 (12.5), about where they lay under the old cast shadow -- so the edge contrast of objects lying on the road is at least the base's
+  // in every staged scene (qa/objcontrast1.mjs: #070b12 was still below it on a phone with a big vortex).
+  const ROAD_TONE = '#06090f';
   function paintChunk(c, i, j, theme, rich, contrast = false) {
     const x0 = i * P - B, y0 = j * P - B, size = P + 2 * B;
     const d = cityDistrict(i, j, theme);
@@ -12245,11 +12296,24 @@ const CITY_ART = (() => {
     const bx = i * P + R / 2, by = j * P + R / 2, bs = P - R;
     const edge = (L) => !theme && (L <= 0 || L >= CITY_CELLS);
 
-    // 1. Road: dark gutters, a lighter carriageway down every street.
+    // 1. Road: one even carriageway, curb to curb, down every street (the world edge keeps its dark band).
+    //    GG-ROAD-CAMPAIGN-RASTER-01: no dark 9 px gutters any more -- next to a painted lot they joined the cross street's gutter and
+    //    the gap under the quarter's rounded corner into black blocks under every junction plate (the owner's report).
+    // Round 2 (the owner's decision): one even, darker tone (ROAD_TONE) on every floor, the welcome scene / menu included, so objects lying
+    // on the road keep the edge contrast the dark gutters and the cast shadow used to give them. The old road (9 px gutters on #0e1622,
+    // the cast shadow below) only with QA ?road=base.
+    const oldRoad = ROAD_BASE_LOOK;
+    const gut = oldRoad ? 9 : 0;
     c.fillStyle = '#080d15'; c.fillRect(x0, y0, size, size);
-    c.fillStyle = '#0e1622';
-    for (const L of [i, i + 1]) if (!edge(L)) c.fillRect(L * P - R / 2 + 9, y0, R - 18, size);
-    for (const L of [j, j + 1]) if (!edge(L)) c.fillRect(x0, L * P - R / 2 + 9, size, R - 18);
+    c.fillStyle = oldRoad ? '#0e1622' : ROAD_TONE;
+    for (const L of [i, i + 1]) if (!edge(L)) c.fillRect(L * P - R / 2 + gut, y0, R - 2 * gut, size);
+    for (const L of [j, j + 1]) if (!edge(L)) c.fillRect(x0, L * P - R / 2 + gut, size, R - 2 * gut);
+    // ... and under the quarter's four rounded corners (between two streets), so no dark wedge shows where the curb turns.
+    if (!oldRoad) {
+      for (const [cx, cy, Lx, Ly] of [[bx, by, i, j], [bx + bs - RAD, by, i + 1, j], [bx, by + bs - RAD, i, j + 1], [bx + bs - RAD, by + bs - RAD, i + 1, j + 1]]) {
+        if (!edge(Lx) && !edge(Ly)) c.fillRect(cx, cy, RAD, RAD);
+      }
+    }
     if (rich) {
       const rng = new SeededRNG(cityHash(i, j, 1));
       c.fillStyle = 'rgba(160, 195, 230, 0.05)';
@@ -12303,11 +12367,14 @@ const CITY_ART = (() => {
       }
     }
 
-    // 3. The quarter: shadow on the road, the plinth wall, a lit stone curb,
-    //    the paved sidewalk, the district's light strip.
+    // 3. The quarter: the plinth wall, a lit stone curb, the paved sidewalk, the district's light strip.
+    //    GG-ROAD-CAMPAIGN-RASTER-01: the quarter casts no shadow on the road any more (two black fills 11 / 16 px to the SE laid a dark
+    //    band along the E and S side of every quarter, over the curb-side lane); the plinth wall alone carries the step.
     const quarter = (o) => box(c, bx + o, by + o, bs - 2 * o, bs - 2 * o, Math.max(4, RAD - o));
-    c.save(); c.translate(DEPTH + 9, DEPTH + 9); fill(c, 'rgba(0, 0, 0, 0.22)', quarter(0)); c.restore();
-    c.save(); c.translate(DEPTH + 4, DEPTH + 4); fill(c, 'rgba(0, 0, 0, 0.4)', quarter(0)); c.restore();
+    if (oldRoad) {   // the old cast shadow (QA ?road=base only)
+      c.save(); c.translate(DEPTH + 9, DEPTH + 9); fill(c, 'rgba(0, 0, 0, 0.22)', quarter(0)); c.restore();
+      c.save(); c.translate(DEPTH + 4, DEPTH + 4); fill(c, 'rgba(0, 0, 0, 0.4)', quarter(0)); c.restore();
+    }
     const wall = mix('#0b1019', col, 0.22);
     for (let k = DEPTH; k > 0; k -= 2) { c.save(); c.translate(k, k); fill(c, wall, quarter(0)); c.restore(); }
     fill(c, '#46586d', quarter(0));
@@ -12337,14 +12404,13 @@ const CITY_ART = (() => {
       // GG-PM-RASTER-02: Arena's Plac Neonów lots (theme null) are painted raster textures PM-A..F by the
       // explicit PM_PLAC_MAP (looks only; the vector `variant` above and its RNG call are unchanged);
       // not decoded yet -> the old vector composition (fallback).
-      const pmv = !theme && d === 'plac' ? PM_PLAC_MAP[j] && PM_PLAC_MAP[j][i] : undefined;
-      const tgv = !theme && d === 'dachy' ? TG_DACHY_MAP[j] && TG_DACHY_MAP[j][i] : undefined; // GG-TG-EXACT-6
-      const psv = !theme && d === 'port' ? PS_PORT_MAP[j] && PS_PORT_MAP[j][i] : undefined; // GG-PS-EXACT-6
-      const piv = !theme && d === 'park' ? PI_PARK_MAP[j] && PI_PARK_MAP[j][i] : undefined; // GG-PI-EXACT-6
-      const ggv = !theme && d === 'galeria' ? GG_GALERIA_MAP[j] && GG_GALERIA_MAP[j][i] : undefined; // GG-GALERIA-GLITCH-EXACT-6
-      const rmv = !theme && d === 'rdzen' ? RM_RDZEN_MAP[j] && RM_RDZEN_MAP[j][i] : undefined; // GG-RM-EXACT-4
-      const pm = pmv !== undefined ? PM_LOT_TEX.get(pmv, rich) : tgv !== undefined ? TG_LOT_TEX.get(tgv, rich) : psv !== undefined ? PS_LOT_TEX.get(psv, rich) : piv !== undefined ? PI_LOT_TEX.get(piv, rich) : ggv !== undefined ? GG_LOT_TEX.get(ggv, rich) : rmv !== undefined ? RM_LOT_TEX.get(rmv, rich) : null;
-      if (pm && pmv === undefined) { // TG, PS, PI, GG and RM sheets carry their own frame: draw the surface inside TG_LOT_INSET; PM is drawn whole
+      // GG-TG-EXACT-6, GG-PS-EXACT-6, GG-PI-EXACT-6, GG-GALERIA-GLITCH-EXACT-6, GG-RM-EXACT-4: the same for the other five Arena zones, each by its
+      // own map (LOT_TEX_BY_FLOOR). GG-ROAD-CAMPAIGN-RASTER-01: a Campaign mission (theme) paints every block with its district floor's set
+      // (lotFloor(): Rozdział II -> its Rozdział I floor), the texture by campaignLotVariant(); the district's own vector lots stay the fallback.
+      const set = LOT_TEX_BY_FLOOR[theme ? lotFloor(theme) : d];
+      const tv = !set ? undefined : theme ? campaignLotVariant(theme, i, j, set.n) : set.map[j] && set.map[j][i];
+      const pm = tv !== undefined ? set.tex.get(tv, rich) : null;
+      if (pm && set.tex !== PM_LOT_TEX) { // TG, PS, PI, GG and RM sheets carry their own frame: draw the surface inside TG_LOT_INSET; PM is drawn whole
         const w = pm.naturalWidth, h = pm.naturalHeight, [il, it, ir, ib] = TG_LOT_INSET;
         c.drawImage(pm, il * w, it * h, (1 - il - ir) * w, (1 - it - ib) * h, lx, ly, ls, ls);
       } else if (pm) c.drawImage(pm, lx, ly, ls, ls);
@@ -12373,7 +12439,7 @@ const CITY_ART = (() => {
         });
       }
     }
-    // The lot lies a step below the sidewalk. GG-OBJ-CONTRAST-01 round 6: only on a vector lot (Campaign, the fallback before the texture decodes, the welcome scene); a painted round-floor tile has none, gfx 0 included (it draws the 512 texture) -- a
+    // The lot lies a step below the sidewalk. GG-OBJ-CONTRAST-01 round 6: only on a vector lot (the fallback before the texture decodes, the welcome scene; Campaign lots are painted too since GG-ROAD-CAMPAIGN-RASTER-01); a painted round-floor tile has none, gfx 0 included (it draws the 512 texture) -- a
     // painted lot texture carries its own edge, and this dark L band (top and left) read as a stray shadow over it.
     if (!painted || LOT_STEP_ON_PAINTED || !(OBJECT_CONTRAST_ON && contrast)) {
       c.strokeStyle = 'rgba(0, 0, 0, 0.36)'; c.lineWidth = 12;
@@ -12418,8 +12484,9 @@ const CITY_ART = (() => {
 
 /** Paints the world rect of chunk (i, j) into `c` (already transformed to
  *  world coordinates). `contrast` (GG-OBJ-CONTRAST-01 r8): the round's floor
- *  -- painted lots dimmed, no step shadow over them; passed explicitly (the
- *  painter's `this` is CITY_ART, not the CityFloor). */
+ *  -- painted lots dimmed, no step shadow over them, and (GG-ROAD-CAMPAIGN-
+ *  RASTER-01) the even road with no gutters or cast shadow; passed explicitly
+ *  (the painter's `this` is CITY_ART, not the CityFloor). */
 function paintCityChunk(c, i, j, theme, rich = true, contrast = false) {
   CITY_ART.paintChunk(c, i, j, theme, rich, contrast);
 }
@@ -12452,6 +12519,7 @@ class CityFloor {
     c.translate(B - i * P, B - j * P);
     const rich = this.rich;
     if (!theme) { PM_LOT_TEX.watch(this); TG_LOT_TEX.watch(this); PS_LOT_TEX.watch(this); PI_LOT_TEX.watch(this); GG_LOT_TEX.watch(this); RM_LOT_TEX.watch(this); }
+    else if (LOT_TEX_BY_FLOOR[lotFloor(theme)]) LOT_TEX_BY_FLOOR[lotFloor(theme)].tex.watch(this);   // GG-ROAD-CAMPAIGN-RASTER-01: repaint when its set decodes
     paintCityChunk(c, i, j, theme, rich, this.contrast);
     this.renders++;
     const key = `${theme || '*'}|${i}|${j}`;
@@ -13292,6 +13360,12 @@ class CampaignEntity {
     }
   }
 
+  /** GG-ROAD-CAMPAIGN-RASTER-01: true when this entity is drawn with the Arena's bitmap (OBJECT_RASTER, one of the 21 kinds): its art
+   *  kind is the Arena object itself (artKind() names it) -- a landmark (the mission's boss / special landmark, LANDMARK_ART) and the
+   *  convoy variant keep their vector look; any other kind without a bitmap (mission glyphs, Mostek, Lustro, the golden byte) gets null
+   *  from OBJECT_RASTER.get() and stays vector too. A look only: radius, hitbox and rules are not touched. */
+  get usesRaster() { return this.type !== 'landmark' && this.glyph !== 'konwoj'; }
+
   /** v20: a pad/portal is ready unless it is recharging after a use. */
   get isGateOpen() { return this.passCooldown <= 0; }
 
@@ -13317,7 +13391,9 @@ class CampaignEntity {
     if (hole) { this.eater = hole; beginSwallow(this, hole); }
   }
 
-  draw(ctx, isGoal) {
+  /** `edible` (GG-ROAD-CAMPAIGN-RASTER-01, renderCampaign()): the player's tier may eat it now -- a bitmap object then draws its
+   *  outlined copy with the light rim (as in the Arena), otherwise the dark outline only. */
+  draw(ctx, isGoal, edible = false) {
     if (!this.live || this.consumed) return;
     if (this.eating && this.eater) {
       const a = swallowOutsideAlpha(this.eatT);
@@ -13328,7 +13404,7 @@ class CampaignEntity {
       ctx.globalAlpha = a;
       applySwallowLook(ctx, look);
       const art = this.artKind();
-      if (art) drawObjectArt(ctx, art, SIZE_TIER_COLORS[this.stats.minTier], this.radius, performance.now() / 1000, artSeed(this.x, this.y), { live: false, variant: this.glyph === 'konwoj' ? 'konwoj' : undefined });
+      if (art) drawObjectArt(ctx, art, SIZE_TIER_COLORS[this.stats.minTier], this.radius, performance.now() / 1000, artSeed(this.x, this.y), { live: false, variant: this.glyph === 'konwoj' ? 'konwoj' : undefined, raster: this.usesRaster, campaign: true, edible: true });
       ctx.restore();
       return;
     }
@@ -13373,7 +13449,7 @@ class CampaignEntity {
       if (this.glyph === 'mostek' && !this.mostekPowered) ctx.globalAlpha *= 0.55;
       if (locked) ctx.globalAlpha *= 0.45;
       drawObjectArt(ctx, art, color, r, performance.now() / 1000, artSeed(this.x, this.y),
-        { live: !inactive && !locked, variant: this.glyph === 'konwoj' ? 'konwoj' : undefined });
+        { live: !inactive && !locked, variant: this.glyph === 'konwoj' ? 'konwoj' : undefined, raster: this.usesRaster, campaign: true, edible: edible && !inactive && !locked });
       if (this.type === 'landmark' && LANDMARK_SIGNS[this.landmarkId]) drawLandmarkSign(ctx, LANDMARK_SIGNS[this.landmarkId], r, color);
       if (locked) {
         ctx.globalAlpha = 1;
@@ -20261,6 +20337,7 @@ class Game {
   renderCampaign(time) {
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    OBJECT_RASTER.fit(this.zoom * this.dpr);   // GG-ROAD-CAMPAIGN-RASTER-01: Campaign draws the Arena's object bitmaps too (as render())
     if (!this.floorCoversView()) {
       ctx.fillStyle = '#000';
       ctx.fillRect(0, 0, this.width, this.height);
@@ -20279,11 +20356,15 @@ class Game {
     const playerTier = this.campaignTierIndex(this.campaignPlayerTier().id);
     const goalGlyph = this.mission ? this.mission.goalGlyph : null;
     const vis = this.visibleByDrawOrder(this.campaignEntities);
+    // GG-ROAD-CAMPAIGN-RASTER-01: the warm-up decodes the copy this tier draws (Campaign tiers count from 1, the bitmaps' eat tier from 0)
+    OBJECT_RASTER.eatTier = playerTier - 1;
+    OBJECT_RASTER.frenzy = false;
     for (const e of vis) {
       // The goal ring only marks goal objects the hole can eat right now --
       // a ring around a still-too-big object read as "eat this" (QA).
-      const isGoal = goalTypes.has(e.type) && (!goalGlyph || e.glyph === goalGlyph) && playerTier >= e.stats?.minTier;
-      e.draw(ctx, isGoal);
+      const canEat = playerTier >= e.stats?.minTier;   // the eat gate of handleCampaignEating()
+      const isGoal = goalTypes.has(e.type) && (!goalGlyph || e.glyph === goalGlyph) && canEat;
+      e.draw(ctx, isGoal, canEat);
     }
     vis.length = 0;
     this.drawScannerTarget(ctx);
@@ -23509,7 +23590,7 @@ class Game {
       drawObjectArt(ctx, o.subtype, o.color, o.radius, t, o.swSeed || 0, { live: false, raster: true, edible: this.player ? this.holeCanEat(this.player, o) : true });
     } else {
       const art = o.artKind();
-      if (art) drawObjectArt(ctx, art, SIZE_TIER_COLORS[o.stats.minTier], o.radius, t, artSeed(o.x, o.y), { live: false, variant: o.glyph === 'konwoj' ? 'konwoj' : undefined });
+      if (art) drawObjectArt(ctx, art, SIZE_TIER_COLORS[o.stats.minTier], o.radius, t, artSeed(o.x, o.y), { live: false, variant: o.glyph === 'konwoj' ? 'konwoj' : undefined, raster: o.usesRaster, campaign: true, edible: true });
     }
   }
 

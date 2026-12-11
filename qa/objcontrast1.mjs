@@ -15,10 +15,10 @@
 //   still repaints: CityFloor chunk paints over 60 still frames after 40 warm-up frames (must be 0);
 //   render ms: mean Game.render() wall time over 30 frames (machine-dependent, informative only: perf1 --bench is the measure).
 // Checks: OFF = the candidate with ?objContrast=off&lotStep=on (loopback QA switches) draws every staged PC frame pixel-identical to the
-// base (nothing else changed); STEP (round 7) = with ?objContrast=off alone those frames are pixel-identical to the base too -- the painted
+// base (nothing else changed; since GG-ROAD-CAMPAIGN-RASTER-01 also &road=base: the old road); STEP (round 7) = with ?objContrast=off alone those frames are pixel-identical to the base too -- the painted
 // lots' step shadow goes only with the contrast on, so `&lotStep=on` is redundant in OFF (kept as a belt-and-braces switch);
 // FLOOR (round 8) = in every candidate scene the round's lot luma AND chroma are below the base's (the toning is really on in a round);
-// WELCOME (rounds 7-8) = the welcome scene's floor (SCREEN_FLOOR) hashes equal to the base by default, and the same scene with the
+// WELCOME (rounds 7-8) = the welcome scene's floor (SCREEN_FLOOR) hashes equal to the base with ?road=base (round 2 of GG-ROAD-CAMPAIGN-RASTER-01: by default the menu draws the even road, a separate check), and the same scene with the
 // contrast forced on hashes differently (positive control: painted, decoded lots are in the frame); BUILD (round 5: the outlined copies are ready-made, objects-contrast-2.js / -3.js from tools/build-object-contrast.mjs) =
 // both modules hold the 21 kinds of objects-raster-*.js with both copies, were built from the bitmap modules in the repo now (the sha256
 // in their header), and every entry's w = 2 x half x q, half = the game's own (OBJECT_RASTER_META), 0.5 <= k <= 1 (the byte-for-byte
@@ -180,14 +180,15 @@ async function measure(page) {
   });
 }
 
-/** Rounds 7-8: the welcome scene's floor (SCREEN_FLOOR, the menu / first-run hub) is not a round's floor -- it must stay the base look.
+/** Rounds 7-8: the welcome scene's floor (SCREEN_FLOOR, the menu / first-run hub) is not a round's floor -- its lots stay the base look
+ *  (GG-ROAD-CAMPAIGN-RASTER-01 round 2: its road is the round's even road; `query` '?road=base' draws the old road for the pixel compare).
  *  Draws a 640x400 view of it over an Arena district (world 1600, 1600: painted lots), the chunks repainted every 150 ms (at least 12 times) until
  *  three draws in a row agree (the lot textures decoded), and returns the FNV-1a hash of the pixels ('unstable:<hash>' if they never agree,
  *  'blank:<hash>' if the floor does not cover >= 95 % of the frame -- round 8: r7's hash was of an empty canvas).
  *  `contrast` true = the positive control: the same scene with SCREEN_FLOOR.contrast forced on (the round's toning) -- on the candidate it
  *  must differ from the base, which proves the frame holds painted, decoded lots (the base has no such flag: there it changes nothing). */
-async function welcomeFloorHash(url, contrast = false) {
-  const g = await session(url, 'pc', '');
+async function welcomeFloorHash(url, contrast = false, query = '') {
+  const g = await session(url, 'pc', query);
   try {
     return await g.page.evaluate(async (contrast) => {
       const m = await import(document.querySelector('script[type="module"][src]').src);
@@ -400,10 +401,11 @@ export async function run({ base, shots = SHOT_SET, sectors = Object.keys(SECTOR
   try {
     await shoot(bs.url, 'base', '', shots, sectors, metrics);
     await shoot(cs.url, 'kandydat', '', shots, sectors, metrics);
-    metrics.welcome = { base: await welcomeFloorHash(bs.url), cand: await welcomeFloorHash(cs.url), candContrast: await welcomeFloorHash(cs.url, true) };   // rounds 7-8
+    metrics.welcome = { base: await welcomeFloorHash(bs.url), cand: await welcomeFloorHash(cs.url, false, '?road=base'), candRoad: await welcomeFloorHash(cs.url), candContrast: await welcomeFloorHash(cs.url, true, '?road=base') };   // rounds 7-8
     if (doOff) {
-      await shoot(cs.url, 'off', '?objContrast=off&lotStep=on', ['pc-small'], sectors, metrics);
-      await shoot(cs.url, 'bezcienia', '?objContrast=off', ['pc-small'], sectors, metrics);   // round 6: the painted lots' step shadow gone
+      // GG-ROAD-CAMPAIGN-RASTER-01: &road=base (loopback QA switch) draws the old road, so OFF / STEP still compare the contrast alone
+      await shoot(cs.url, 'off', '?objContrast=off&lotStep=on&road=base', ['pc-small'], sectors, metrics);
+      await shoot(cs.url, 'bezcienia', '?objContrast=off&road=base', ['pc-small'], sectors, metrics);   // round 6: the painted lots' step shadow gone
     }
     if (doMem) {
       for (const [name, url, q] of [['base', bs.url, ''], ['kandydat', cs.url, '']]) {
@@ -445,8 +447,11 @@ export async function run({ base, shots = SHOT_SET, sectors = Object.keys(SECTOR
       notBelow.map(([k, s, b]) => `${k}: ${s.floorLuma}/${s.floorChroma} vs ${b ? b.floorLuma + '/' + b.floorChroma : 'no base'}`).join('; ') || `luma median ${medOf(pairs.map(([, s]) => s.floorLuma))} vs ${medOf(pairs.map(([, , b]) => b.floorLuma))}, chroma ${medOf(pairs.map(([, s]) => s.floorChroma))} vs ${medOf(pairs.map(([, , b]) => b.floorChroma))}`));
   }
   {
-    const wb = metrics.welcome.base, wc = metrics.welcome.cand, wx = metrics.welcome.candContrast, stable = (h) => !/^(unstable|blank):/.test(h);
-    results.push(report('objcontrast1 WELCOME (round 7): the welcome scene / menu floor (SCREEN_FLOOR) is pixel-identical to the base -- the contrast touches only the round\'s floor', stable(wb) && stable(wc) && wb === wc, `base ${wb} · candidate ${wc}`));
+    const wb = metrics.welcome.base, wc = metrics.welcome.cand, wr = metrics.welcome.candRoad, wx = metrics.welcome.candContrast, stable = (h) => !/^(unstable|blank):/.test(h);
+    // GG-ROAD-CAMPAIGN-RASTER-01 round 2: the menu got the round's even road (the owner's decision) -- with ?road=base (the old road) the
+    // floor is still pixel-identical to the base, so the contrast's toning stays off the menu; by default only the road differs.
+    results.push(report('objcontrast1 WELCOME (round 7): the welcome scene / menu floor (SCREEN_FLOOR) with ?road=base is pixel-identical to the base -- the contrast touches only the round\'s floor', stable(wb) && stable(wc) && wb === wc, `base ${wb} · candidate ?road=base ${wc}`));
+    results.push(report('objcontrast1 WELCOME road (GG-ROAD-CAMPAIGN-RASTER-01 r2): the menu floor by default draws the even road (differs from the base)', stable(wb) && stable(wr) && wr !== wb, `base ${wb} · candidate ${wr}`));
     results.push(report('objcontrast1 WELCOME+ (round 8, positive control): the same scene with the contrast forced on differs from the base (painted, decoded lots are in the frame)', stable(wb) && stable(wx) && wx !== wb, `base ${wb} · candidate with contrast ${wx}`));
   }
   if (doOff) {

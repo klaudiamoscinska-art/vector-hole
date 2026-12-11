@@ -278,7 +278,10 @@ export async function spawnChecks(url, baseUrl, nSeeds) {
   results.push(report('FX-S9 no room (400 towers r 100 cannot all fit): the ones without a clear spot WAIT off the board (never placed on another, never removed), the board stays clear; when room frees up they come in, still clear', nr.n === nr.expected && nr.waiting > 0 && nr.phys === 0 && nr.bad === 0 && nr.nat === 0 && nr.ms < 30000 && nr.retry && nr.retry.placed > 0 && nr.retry.phys === 0 && nr.retry.bad === 0 && nr.retry.nat === 0 && nr.retry.total === nr.expected,
     `${nr.onBoard} on board + ${nr.waiting} waiting = ${nr.n}/${nr.expected}, PHYS/BAD/nat ${nr.phys}/${nr.bad}/${nr.nat}, layout ${nr.ms} ms; retry ${JSON.stringify(nr.retry)}`));
   const cC = await evalIn(url, CAMPAIGN), cB = await evalIn(baseUrl, CAMPAIGN);
-  results.push(report('FX-S10 Campaign: all 240 missions lay out exactly as the base (every entity field) and 6 mission frames are pixel-identical', cC.missions === 240 && cC.hash === cB.hash && JSON.stringify(cC.frames) === JSON.stringify(cB.frames) && cC.errors === 0, `${cC.missions} missions ${cC.hash} == ${cB.hash}; frames ${JSON.stringify(cC.frames)}`));
+  // GG-ROAD-CAMPAIGN-RASTER-01: Campaign draws the painted lots and the object bitmaps now, so its frames differ from the base on purpose
+  // (the look: qa/roadcamp1.mjs); the layout must still be the base's, entity for entity.
+  const sameFrames = Object.keys(cB.frames || {}).filter(k => cC.frames[k] === cB.frames[k]).length;
+  results.push(report('FX-S10 Campaign: all 240 missions lay out exactly as the base (every entity field); the 6 mission frames differ (GG-ROAD-CAMPAIGN-RASTER-01: the new look)', cC.missions === 240 && cC.hash === cB.hash && sameFrames === 0 && cC.errors === 0, `${cC.missions} missions ${cC.hash} == ${cB.hash}; frames ${JSON.stringify(cC.frames)}`));
   fs.writeFileSync(path.join(DIR, 'overlap-examples.json'), JSON.stringify({ seed2024: base[2024].ex, seed7: base[7].ex, seed1: base[1].ex }, null, 1));
   return results;
 }
