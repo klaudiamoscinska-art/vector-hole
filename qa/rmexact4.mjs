@@ -5,7 +5,8 @@
 //  - RM-2 undecodable textures -> exactly the old vector lots (every chunk == the base with undecodable textures)
 //  - RM-3 the 4 blocks draw the textures exactly as mapped ((3,3)=A (4,3)=B (3,4)=D (4,4)=F, one each); 12 PM, 9 TG, 12 PS, 13 PI and 14 GG blocks still PM / TG / PS / PI / GG
 //  - RM-4 gfx 0 draws 512 px, gfx 1-2 768 px RM textures
-//  - RM-5 a texture load drops only the chunk cache of a textured district (plac/dachy/port/park/galeria/rdzen); Campaign entries survive
+//  - RM-5 a texture load drops only the chunk cache of a textured district (plac/dachy/port/park/galeria/rdzen); since GG-ROAD-CAMPAIGN-RASTER-01
+//         also the Campaign entries of a district whose floor decoded (park/dachy/port/galeria/rdzen here: all five are dropped)
 //  - RM-6 the 8 embedded textures decode with transparent corners (alpha), exactly 4 per module (reserve C/E not embedded) and (with --pack=DIR) match the package manifest SHA-256, the reserve bytes appear nowhere in the modules
 //  - RM-7 the lot draws the source rect inside the TG-style inset (9 % left/right, 11 % top/bottom), not the whole card
 //  - RM-8 real screenshots, PC 1280x720 and phone 390x844, the whole 2x2 core with neighbouring sectors, after the lazy decode -> qa/out/rm-exact4/ (+ no JS errors)
@@ -182,7 +183,7 @@ export async function runRm(url, baseUrl, pack) {
     results.push(report(`RM-4 gfx ${gfx} draws the ${want} px RM textures on all 4 blocks`, rm.length === 4 && rm.every(([, v]) => set.includes(v)) && s.widths.length > 0 && s.widths.every(w => w === want), JSON.stringify(s.widths)));
   }
   const sel = await selective(url);
-  results.push(report('RM-5 a texture decode drops only plac/dachy/port/park/galeria/rdzen Arena chunks; Campaign cache entries survive', sel.dropped.p === 12 && sel.dropped.d === 9 && sel.dropped.o === 12 && sel.dropped.k === 13 && sel.dropped.g === 14 && sel.dropped.R === 4 && Object.keys(sel.dropped).every(k => 'pdokgR'.includes(k)) && sel.keptOther === 0 && sel.theme === 5, JSON.stringify(sel)));
+  results.push(report('RM-5 a texture decode drops only plac/dachy/port/park/galeria/rdzen Arena chunks and (GG-ROAD-CAMPAIGN-RASTER-01) the Campaign chunks of those floors', sel.dropped.p === 12 && sel.dropped.d === 9 && sel.dropped.o === 12 && sel.dropped.k === 13 && sel.dropped.g === 14 && sel.dropped.R === 4 && Object.keys(sel.dropped).every(k => 'pdokgRT'.includes(k)) && sel.dropped.T === 5 && sel.keptOther === 0 && sel.theme === 0, JSON.stringify(sel)));
   const al = await alphaCheck(url, [...tex512, ...tex768]);
   const alphaOk = al.length === 8 && al.every(a => a.corners.every(v => v === 0) && a.centre === 255);
   let shaOk = null, shaNote = 'NOT RUN: no --pack=DIR';
