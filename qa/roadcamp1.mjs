@@ -4,14 +4,16 @@
 //   node qa/roadcamp1.mjs --base=DIR [--only=road,floor,objects,contrast,daily,still,shots,perf] [--reps=3]
 // Checks (the same method on base and candidate; the base numbers are printed as the positive control):
 //   RC-ROAD    every road pixel of a round's floor (Game.cityFloor: contrast on) -- the 64 Arena blocks at gfx 2 and gfx 0 and a 4x4
-//              Campaign board of each of the 12 districts -- is the carriageway, not darker: "dark" = Rec.709 luma < 16 (carriageway
-//              #0e1622 = 20.6, the old gutter #080d15 = 12.5, the old cast shadow below that); road pixels = the street bands of the
+//              Campaign board of each of the 12 districts -- is the carriageway, not darker: "dark" = Rec.709 luma more than 4 below the
+//              carriageway's own tone, the mode of the measured street pixels (round 2: the road is one darker tone, ROAD_TONE; the base's
+//              carriageway #0e1622 = 20.6, its gutter #080d15 = 12.5, the cast shadow below that); road pixels = the street bands of the
 //              non-edge grid lines, 1 px off each curb. Candidate: <= 0.5 % dark in every block; base: printed (the reported defect).
 //              Plus the real frame at the owner's spot (Arena, the junction east of the PORT SYNTEZ sign block, the vertical street
 //              between (1,5) and (2,5), objects removed), gfx 2 and gfx 0: the street strip from the plate to the next crossing.
 //   RC-ONLY    the road is the only Arena floor change: candidate chunks differ from the base only inside the street bands and the
 //              RAD squares under the quarters' rounded corners (+-2 px; the world-edge band counts as street: the old shadow lay there too), and with the QA switch ?road=base every Arena chunk is
-//              byte-identical to the base (gfx 2, gfx 0); the welcome scene's floor (contrast off) is identical to the base.
+//              byte-identical to the base (gfx 2, gfx 0); round 2: the welcome scene's floor (contrast off) gets the even road too -- with
+//              ?road=base it is byte-identical to the base, by default it changes only in the street bands / corner squares and has no dark road.
 //   RC-FLOOR   Campaign: every block of the board (and its ring) of each of the 12 districts draws a painted texture of the district's
 //              floor set (Rozdział II -> DISTRICT_FLOOR), the variant (i + 2j + district index) mod n, no equal side neighbours; 768 px at
 //              gfx 2, 512 at gfx 0; undecodable textures -> every Campaign chunk byte-identical to the base (?road=base: the vector lots);
@@ -25,7 +27,7 @@
 //              draw the outlined copies; with ?objContrast=off the textures and the plain bitmaps stay (no copies, no toning).
 //   RC-DAILY   Wyzwanie dnia: its floor at the owner's spot is byte-identical to an Arena round's (no objects), and its objects draw bitmaps.
 //   RC-STILL   0 chunk repaints over 60 still frames after the decode (Arena and Campaign, gfx 2 and gfx 0).
-//   RC-SHOTS   frames base / candidate (phone 375x667 DPR 2, desktop 1280x800): the junction (zoomed, gfx 2 / gfx 0), an Arena view at gfx 0,
+//   RC-SHOTS   frames base / candidate (phone 375x667 DPR 2, desktop 1280x800): the main menu (round 2), the junction (zoomed, gfx 2 / gfx 0), an Arena view at gfx 0,
 //              Wyzwanie dnia, one mission per floor (6, + 2 of Rozdział II), a boss mission (camera on the boss) ->
 //              qa/out/20261211-droga-kampania-raster/zrzuty/<base|kandydat>/
 //   RC-PERF    informative: Campaign render ms (M48, the most objects in view, gfx 2, desktop) base vs candidate, alternately, N reps
@@ -61,6 +63,14 @@ const HELPERS = `(() => {
   window.__rc = {
     hash(d) { let a = 2166136261; for (let i = 0; i < d.length; i++) a = Math.imul(a ^ d[i], 16777619); return (a >>> 0).toString(16); },
     luma(d, p) { return 0.2126 * d[p] + 0.7152 * d[p + 1] + 0.0722 * d[p + 2]; },
+    // round 2: "dark" is relative to the carriageway's own tone (the road got darker on purpose): the mode of the street pixels' luma
+    // (1-luma bins) is the carriageway, a pixel more than DARK_STEP below it is a dark block (the old gutter sat 8 below, the shadow more)
+    darkOf(L) {
+      const h = new Map(); for (const v of L) { const b = Math.round(v); h.set(b, (h.get(b) || 0) + 1); }
+      let mode = 0, best = -1; for (const [b, c] of h) if (c > best) { best = c; mode = b; }
+      let dark = 0; for (const v of L) if (v < mode - 4) dark++;
+      return { n: L.length, dark, frac: L.length ? dark / L.length : 0, road: mode };
+    },
     edge(L, theme) { return !theme && (L <= 0 || L >= 8); },
     // world point (wx, wy) in a street band of a non-edge grid line, m world units off each curb (m < 0 widens the band);
     // theme 'any' = the world-edge bands too (the road's dark border: the old cast shadow lay on it as well)
@@ -76,13 +86,13 @@ const HELPERS = `(() => {
     /** dark share of the street pixels of chunk (i, j) drawn at scale s (device px per world unit) */
     chunkDark(cv, i, j, s, theme) {
       const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data, W = cv.width;
-      let n = 0, dark = 0;
+      const L = [];
       for (let y = 0; y < cv.height; y++) for (let x = 0; x < W; x++) {
         const wx = i * P - B + (x + 0.5) / s, wy = j * P - B + (y + 0.5) / s;
         if (!this.inStreet(wx, wy, theme, 1)) continue;
-        n++; if (this.luma(d, (y * W + x) * 4) < 16) dark++;
+        L.push(this.luma(d, (y * W + x) * 4));
       }
-      return { n, dark, frac: n ? dark / n : 0 };
+      return this.darkOf(L);
     },
     async tables() {
       if (this.src) return this.src;
@@ -146,11 +156,11 @@ async function chunks(url, args, { query = '', initScript = '' } = {}) {
 /** The 64 Arena chunks of a round's floor (contrast on), painted around the decode: `urls` = PNG data URLs (lossless) or, given
  *  `against` (the base's data URLs), the candidate's comparison done in the page: changed pixels and those outside the street bands /
  *  corner squares (+-2 px). */
-const ARENA_PIXELS = `(async ({ gfx, against }) => {
+const ARENA_PIXELS = `(async ({ gfx, against, contrast }) => {
   const gm = window.game, rc = window.__rc, sleep = (ms) => new Promise(r => setTimeout(r, ms));
   gm.applyGfx(gfx);
   const fl = new gm.cityFloor.constructor();
-  fl.rich = gfx > 0; fl.contrast = true;
+  fl.rich = gfx > 0; fl.contrast = contrast !== false;   // false = the welcome scene's floor (SCREEN_FLOOR)
   for (let k = 0; k < 2; k++) { for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) fl.render(i, j, 1, null, fl.cache.get('*|' + i + '|' + j) || null); if (!k) await sleep(1500); }
   if (!against) {
     const urls = {};
@@ -176,9 +186,9 @@ const ARENA_PIXELS = `(async ({ gfx, against }) => {
   return { changed, outside, where: Object.entries(where).sort((a, b) => b[1] - a[1]).slice(0, 12) };
 })`;
 
-export async function arenaPixels(url, gfx, against = null) {
+export async function arenaPixels(url, gfx, against = null, contrast = true) {
   const g = await session(url, 'pc', { initScript: HELPERS });
-  const r = await g.page.evaluate(`${ARENA_PIXELS}(${JSON.stringify({ gfx, against })})`);
+  const r = await g.page.evaluate(`${ARENA_PIXELS}(${JSON.stringify({ gfx, against, contrast })})`);
   await g.browser.close();
   return r;
 }
@@ -226,9 +236,9 @@ const FRAME_DARK = `(({ x0, x1, y0, y1 }) => {
   const X0 = Math.round(cv.width / 2 + (x0 - g.camera.x) * z), X1 = Math.round(cv.width / 2 + (x1 - g.camera.x) * z);
   const Y0 = Math.round(cv.height / 2 + (y0 - g.camera.y) * z), Y1 = Math.round(cv.height / 2 + (y1 - g.camera.y) * z);
   const d = ctx.getImageData(X0, Y0, X1 - X0, Y1 - Y0).data;
-  let n = 0, dark = 0;
-  for (let p = 0; p < d.length; p += 4) { n++; if (rc.luma(d, p) < 16) dark++; }
-  return { n, dark, frac: n ? +(dark / n).toFixed(4) : 0 };
+  const L = []; for (let p = 0; p < d.length; p += 4) L.push(rc.luma(d, p));
+  const r = rc.darkOf(L);
+  return { n: r.n, dark: r.dark, frac: +r.frac.toFixed(4), road: r.road };
 })`;
 
 const FRAME_HASH = `(() => { const ctx = window.game.ctx, cv = ctx.canvas; return window.__rc.hash(ctx.getImageData(0, 0, cv.width, cv.height).data); })`;
@@ -280,10 +290,18 @@ async function road(cur, base, results) {
     const diff = Object.keys(bh).filter(k => bh[k].hash !== old[k].hash);
     results.push(report(`RC-ONLY gfx ${gfx}: with ?road=base all 64 Arena chunks are byte-identical to the base`, diff.length === 0 && Object.keys(bh).length === 64, `differ ${diff.length}: ${diff.slice(0, 8).join(' ')}`));
   }
-  const wc = await chunks(cur, { gfx: 1, contrast: false, themes: [null] });
-  const wb = await chunks(base, { gfx: 1, contrast: false, themes: [null] });
-  const wd = Object.keys(wb).filter(k => wb[k].hash !== wc[k].hash);
-  results.push(report('RC-ONLY the welcome scene floor (contrast off, gfx 1): all 64 Arena chunks byte-identical to the base', wd.length === 0, `differ ${wd.length}`));
+  // round 2 (the owner's decision): the welcome scene / menu floor (contrast off) gets the even road too -- only the road: with ?road=base
+  // its 64 chunks are the base's byte for byte (lots, toning, step shadow untouched), by default its road has no dark blocks either
+  const wo = await chunks(cur, { gfx: 1, contrast: false, themes: [null] }, { query: '?road=base' });
+  const wb = await chunks(base, { gfx: 1, contrast: false, themes: [null], dark: true });
+  const wd = Object.keys(wb).filter(k => wb[k].hash !== wo[k].hash);
+  results.push(report('RC-ONLY the welcome scene floor (contrast off, gfx 1) with ?road=base: all 64 Arena chunks byte-identical to the base', wd.length === 0 && Object.keys(wb).length === 64, `differ ${wd.length}`));
+  const wc = await chunks(cur, { gfx: 1, contrast: false, themes: [null], dark: true });
+  const wcw = Object.entries(wc).filter(([, r]) => r.dark).reduce((w, [k, r]) => (r.dark.frac > w.frac ? { key: k, frac: +r.dark.frac.toFixed(4) } : w), { frac: 0 });
+  const wbw = Object.entries(wb).filter(([, r]) => r.dark).reduce((w, [k, r]) => (r.dark.frac > w.frac ? { key: k, frac: +r.dark.frac.toFixed(4) } : w), { frac: 0 });
+  results.push(report('RC-ROAD the welcome scene / menu floor (contrast off, gfx 1): the even road, no dark road pixels in any block', wcw.frac <= 0.005 && Object.keys(wc).some(k => wc[k].hash !== wb[k].hash), JSON.stringify({ cand: wcw, base: wbw })));
+  const wv = await arenaPixels(cur, 1, await arenaPixels(base, 1, null, false), false);
+  results.push(report('RC-ONLY the welcome scene floor: every changed pixel is in a street band / under a quarter\'s rounded corner', wv.changed > 0 && wv.outside === 0, JSON.stringify(wv)));
   return out;
 }
 
@@ -532,6 +550,14 @@ async function shots(cur, base, results) {
     for (const frame of Object.keys(FRAMES)) {
       const g = await session(url, frame, { initScript: HELPERS });
       const shot = async (name) => { const f = path.join(dir, `${name}-${frame}.png`); await g.page.screenshot({ path: f }); files.push(f); };
+      {
+        // round 2: the first-run welcome screen (the menu over SCREEN_FLOOR, the city in view: the even road there too) on a fresh page
+        // with no save, after the lot textures decode
+        const f = FRAMES[frame], w = await openGame(url, { viewport: { width: f.w, height: f.h }, mobile: f.mobile, deviceScaleFactor: f.dsf, initScript: QA_RANDOM });
+        await w.page.waitForFunction(READY); await w.page.waitForTimeout(3000);
+        const file = path.join(dir, `00-menu-powitalne-${frame}.png`); await w.page.screenshot({ path: file }); files.push(file);
+        errors += w.errors.length; await w.browser.close();
+      }
       for (const [name, args] of [['01-skrzyzowanie-gfx2', { gfx: 2, zoom: 2.4 }], ['02-skrzyzowanie-gfx0', { gfx: 0, zoom: 2.4 }]]) {
         await g.page.evaluate(`${STAGE_ARENA}(${JSON.stringify({ ...args, cx: 750, cy: 1875 + 90 })})`);
         await settle(g.page, false); await shot(name);
@@ -554,7 +580,7 @@ async function shots(cur, base, results) {
       await g.browser.close();
     }
   }
-  results.push(report('RC-SHOTS frames base / candidate written, no JS errors', files.length === 2 * 2 * 14 && errors === 0, `${files.length} files in ${SHOTS}, errors ${errors}`));
+  results.push(report('RC-SHOTS frames base / candidate written, no JS errors', files.length === 2 * 2 * 15 && errors === 0, `${files.length} files in ${SHOTS}, errors ${errors}`));
   return files;
 }
 

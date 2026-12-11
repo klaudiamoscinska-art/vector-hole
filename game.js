@@ -7454,9 +7454,9 @@ const LOT_STEP_ON_PAINTED = (() => {
   } catch (e) { /* no location: off */ }
   return false;
 })();
-/** GG-ROAD-CAMPAIGN-RASTER-01: QA only, on a loopback server (as ?objContrast=off): ?road=base draws the old road again on a round's floor
- *  too (dark gutters, the quarter's cast shadow, no fill under its rounded corners), so ?objContrast=off&road=base is the base Arena look
- *  pixel for pixel (the welcome scene keeps the old road anyway, see CITY_ART.paintChunk()). */
+/** GG-ROAD-CAMPAIGN-RASTER-01: QA only, on a loopback server (as ?objContrast=off): ?road=base draws the old road again on every floor
+ *  (#0e1622 with dark gutters, the quarter's cast shadow, no fill under its rounded corners), so ?objContrast=off&road=base is the base
+ *  Arena look and ?road=base the base welcome scene, pixel for pixel (see CITY_ART.paintChunk()). */
 const ROAD_BASE_LOOK = (() => {
   try {
     if (typeof location !== 'undefined' && devIsLoopback()) return new URLSearchParams(location.search).get('road') === 'base';
@@ -12284,6 +12284,10 @@ const CITY_ART = (() => {
   };
 
   /* ---- the chunk ---- */
+  // GG-ROAD-CAMPAIGN-RASTER-01 round 2: the even carriageway's one tone (luma 8.8), darker than the old #0e1622 (20.6) and its gutters
+  // #080d15 (12.5), about where they lay under the old cast shadow -- so the edge contrast of objects lying on the road is at least the base's
+  // in every staged scene (qa/objcontrast1.mjs: #070b12 was still below it on a phone with a big vortex).
+  const ROAD_TONE = '#06090f';
   function paintChunk(c, i, j, theme, rich, contrast = false) {
     const x0 = i * P - B, y0 = j * P - B, size = P + 2 * B;
     const d = cityDistrict(i, j, theme);
@@ -12295,12 +12299,13 @@ const CITY_ART = (() => {
     // 1. Road: one even carriageway, curb to curb, down every street (the world edge keeps its dark band).
     //    GG-ROAD-CAMPAIGN-RASTER-01: no dark 9 px gutters any more -- next to a painted lot they joined the cross street's gutter and
     //    the gap under the quarter's rounded corner into black blocks under every junction plate (the owner's report).
-    c.fillStyle = '#080d15'; c.fillRect(x0, y0, size, size);
-    c.fillStyle = '#0e1622';
-    // The old road (9 px gutters, the cast shadow below) stays on the welcome scene's floor (SCREEN_FLOOR: `contrast` false = not a round's
-    // floor, the base look by the owner's decision) and with QA ?road=base.
-    const oldRoad = ROAD_BASE_LOOK || !contrast;
+    // Round 2 (the owner's decision): one even, darker tone (ROAD_TONE) on every floor, the welcome scene / menu included, so objects lying
+    // on the road keep the edge contrast the dark gutters and the cast shadow used to give them. The old road (9 px gutters on #0e1622,
+    // the cast shadow below) only with QA ?road=base.
+    const oldRoad = ROAD_BASE_LOOK;
     const gut = oldRoad ? 9 : 0;
+    c.fillStyle = '#080d15'; c.fillRect(x0, y0, size, size);
+    c.fillStyle = oldRoad ? '#0e1622' : ROAD_TONE;
     for (const L of [i, i + 1]) if (!edge(L)) c.fillRect(L * P - R / 2 + gut, y0, R - 2 * gut, size);
     for (const L of [j, j + 1]) if (!edge(L)) c.fillRect(x0, L * P - R / 2 + gut, size, R - 2 * gut);
     // ... and under the quarter's four rounded corners (between two streets), so no dark wedge shows where the curb turns.
@@ -12366,7 +12371,7 @@ const CITY_ART = (() => {
     //    GG-ROAD-CAMPAIGN-RASTER-01: the quarter casts no shadow on the road any more (two black fills 11 / 16 px to the SE laid a dark
     //    band along the E and S side of every quarter, over the curb-side lane); the plinth wall alone carries the step.
     const quarter = (o) => box(c, bx + o, by + o, bs - 2 * o, bs - 2 * o, Math.max(4, RAD - o));
-    if (oldRoad) {   // the old cast shadow (welcome scene, QA ?road=base)
+    if (oldRoad) {   // the old cast shadow (QA ?road=base only)
       c.save(); c.translate(DEPTH + 9, DEPTH + 9); fill(c, 'rgba(0, 0, 0, 0.22)', quarter(0)); c.restore();
       c.save(); c.translate(DEPTH + 4, DEPTH + 4); fill(c, 'rgba(0, 0, 0, 0.4)', quarter(0)); c.restore();
     }

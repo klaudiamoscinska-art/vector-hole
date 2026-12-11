@@ -246,7 +246,9 @@ ma od v22 — kolejne rundy i próby misji startują od razu).
   Wyzwanie dnia, misje Dzielnic) jezdnia ma jeden odcień od krawężnika do krawężnika — bez ciemnych 9-pikselowych poboczy i bez cienia
   kwartału padającego na jezdnię (przy malowanych działkach składały się w czarne prostokąty pod płytą każdego skrzyżowania i ciemny pas
   na wschód i południe od kwartału); pasy, przejścia, płyty skrzyżowań z mosiężnym pierścieniem, krawężnik i jego ścianka zostają.
-  Scena powitalna i menu bez zmian (stara jezdnia). Misje wszystkich 12 dzielnic mają malowane działki podłogi swojej dzielnicy
+  Odcień jezdni jest ciemniejszy niż dawny (`#06090f` zamiast `#0e1622`), żeby obiekty leżące na jezdni miały kontrast krawędzi
+  co najmniej jak przed zmianą (decyzja właścicielki, runda 2). Scena powitalna i menu mają tę samą równą jezdnię; ich działki
+  (bez przygaszenia, z cieniem stopnia) bez zmian. Misje wszystkich 12 dzielnic mają malowane działki podłogi swojej dzielnicy
   (Rozdział II — podłogi Rozdziału I: Tunele Metra → Rdzeń, Nocny Bazar → Plac, Fabryka Pikseli → Port, Zatoka Hologramów → Galeria,
   Wiszące Ogrody → Park, Chmura Danych → Dachy); działka wybiera teksturę z numeru kwartału (bez losowania, sąsiedzi obok siebie różni),
   do czasu dekodowania rysuje się wektorowo. Obiekty 20 z 21 rodzajów z bitmapami (T1–T6) rysują się w misjach bitmapą z konturem jak
